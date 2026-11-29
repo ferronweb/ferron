@@ -13,7 +13,7 @@ use crate::types::circuit::circuit_breaker_state_label;
 use crate::types::retry_budget::SharedRetryBudget;
 use crate::upstream::circuit::emit_circuit_metric;
 use crate::upstream::flapping::emit_flapping_metric;
-use crate::upstream::lb::p2c_ewma::{self, P2cEwmaParams};
+use crate::upstream::lb::p2c_ewma;
 use crate::upstream::lb::{ConsistentHashRing, LoadBalancerAlgorithmInner};
 use crate::ProxyState;
 
@@ -102,7 +102,7 @@ impl ferron_core::pipeline::Stage<HttpContext> for ReverseProxyStage {
                 .entry(config_key.clone())
                 .or_insert_with(|| {
                     (
-                        Arc::new(config.algorithm.into()),
+                        Arc::new(config.algorithm.clone().into()),
                         // Blank upstream list for now
                         Arc::new(RwLock::new(ConsistentHashRing::new(&[]))),
                     )
@@ -697,12 +697,10 @@ impl ferron_core::pipeline::Stage<HttpContext> for ReverseProxyStage {
                 }));
 
             // Emit P2C+EWMA adaptive load balancing diagnostics for the selected backend
-            if matches!(&*algorithm, LoadBalancerAlgorithmInner::P2cEwma) {
-                let params = P2cEwmaParams::default();
-
+            if let LoadBalancerAlgorithmInner::P2cEwma(params) = &*algorithm {
                 // Backend EWMA latency gauge
                 let ewma_latency =
-                    p2c_ewma::get_decayed_ewma(&self.state.ewma_state, backend, &params);
+                    p2c_ewma::get_decayed_ewma(&self.state.ewma_state, backend, params);
                 ctx.events
                     .emit(ferron_observability::Event::Metric(MetricEvent {
                         name: "ferron.proxy.lb.ewma_latency",

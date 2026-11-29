@@ -9,6 +9,7 @@ pub mod round_robin;
 pub mod selector;
 
 pub use crate::types::lb::LoadBalancerAlgorithm;
+use crate::upstream::lb::p2c_ewma::P2cEwmaParams;
 pub use hash_ring::ConsistentHashRing;
 pub use p2c_ewma::EwmaStateMap;
 pub use round_robin::WeightedRoundRobinState;
@@ -27,7 +28,7 @@ pub enum LoadBalancerAlgorithmInner {
     LeastConnections,
     #[default]
     TwoRandomChoices,
-    P2cEwma,
+    P2cEwma(P2cEwmaParams),
 }
 
 impl From<LoadBalancerAlgorithm> for LoadBalancerAlgorithmInner {
@@ -40,7 +41,7 @@ impl From<LoadBalancerAlgorithm> for LoadBalancerAlgorithmInner {
             }
             LoadBalancerAlgorithm::LeastConnections => LoadBalancerAlgorithmInner::LeastConnections,
             LoadBalancerAlgorithm::TwoRandomChoices => LoadBalancerAlgorithmInner::TwoRandomChoices,
-            LoadBalancerAlgorithm::P2cEwma => LoadBalancerAlgorithmInner::P2cEwma,
+            LoadBalancerAlgorithm::P2cEwma(params) => LoadBalancerAlgorithmInner::P2cEwma(params),
         }
     }
 }

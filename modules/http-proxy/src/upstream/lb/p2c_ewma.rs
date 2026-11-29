@@ -18,6 +18,7 @@ use std::time::Instant;
 use dashmap::DashMap;
 use rustc_hash::FxBuildHasher;
 
+pub use crate::config::P2cEwmaParams;
 use crate::types::upstream::ResolvedUpstream;
 
 /// Number of initial samples taken with a simple running average before
@@ -36,38 +37,6 @@ pub struct EwmaData {
 
 /// Shared map from upstream to its EWMA data.
 pub type EwmaStateMap = Arc<DashMap<Arc<ResolvedUpstream>, EwmaData, FxBuildHasher>>;
-
-/// Tunable parameters for the P2C+EWMA algorithm.
-///
-/// Defaults are chosen for general-purpose HTTP reverse proxy workloads.
-pub struct P2cEwmaParams {
-    /// EWMA smoothing factor (α). Higher values weight the most recent
-    /// observation more heavily. Default: 0.3
-    pub alpha: f64,
-    /// Half-life in seconds for time-based decay of unused backends.
-    /// After this duration without updates, the EWMA decays by 50%.
-    /// Default: 5.0
-    pub decay_half_life_secs: f64,
-    /// Penalty multiplier applied to active connection count in the
-    /// combined score. Default: 0.5
-    /// (meaning 2 active connections ≈ 1 second of latency)
-    pub connection_penalty: f64,
-    /// Default EWMA value (in seconds) assigned to backends with no
-    /// recorded data yet. Default: 0.1
-    pub default_ewma: f64,
-}
-
-impl Default for P2cEwmaParams {
-    #[inline]
-    fn default() -> Self {
-        Self {
-            alpha: 0.3,
-            decay_half_life_secs: 5.0,
-            connection_penalty: 0.5,
-            default_ewma: 0.1,
-        }
-    }
-}
 
 /// Update (or initialise) the EWMA for a backend with a new latency
 /// observation.
@@ -94,15 +63,18 @@ pub fn update_ewma(
             if d.sample_count < WARMUP_SAMPLES {
                 let n = d.sample_count as f64;
                 let total = d.ewma * n;
+                // Simple running average during warmup, to prevent initialization bias
+                // towards the first observation
                 d.ewma = (total + latency_secs) / (n + 1.0);
             } else {
+                // EWMA recursive update formula
                 d.ewma = params.alpha * latency_secs + (1.0 - params.alpha) * d.ewma;
             }
             d.sample_count += 1;
             d.last_update = Instant::now();
         })
         .or_insert_with(|| EwmaData {
-            ewma: latency_secs,
+            ewma: latency_secs, // Average of one item is value of one item
             last_update: Instant::now(),
             sample_count: 1,
         });
@@ -121,7 +93,13 @@ pub fn get_decayed_ewma(
 ) -> f64 {
     state_map.get(upstream).map_or(params.default_ewma, |d| {
         let elapsed = d.last_update.elapsed().as_secs_f64();
-        d.ewma * (-elapsed / params.decay_half_life_secs.max(0.001)).exp()
+        // EWMA pure time decay with no observation formula:
+        // decayed_ewma = ewma * (1/2) ^ (elapsed / delay_half_life) =
+        //              = ewma * (2 ^ -1) ^ (elapsed / delay_half_life) =
+        //              = ewma * 2 ^ (-elapsed / delay_half_life)
+        //
+        // Decay half-life at least 1ms to prevent division by zero
+        d.ewma * (-elapsed / params.decay_half_life_secs.max(0.001)).exp2()
     })
 }
 

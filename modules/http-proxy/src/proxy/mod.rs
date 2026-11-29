@@ -250,16 +250,16 @@ pub async fn execute_proxy(
                         }
                     }
 
-                    if metrics.upstream_time_secs > 0.0
-                        && matches!(algorithm, LoadBalancerAlgorithmInner::P2cEwma)
-                    {
-                        if let Some(ewma_state) = ewma_state {
-                            crate::upstream::lb::p2c_ewma::update_ewma(
-                                ewma_state,
-                                &selected.upstream,
-                                metrics.upstream_time_secs,
-                                &Default::default(),
-                            );
+                    if metrics.upstream_time_secs > 0.0 {
+                        if let LoadBalancerAlgorithmInner::P2cEwma(ewma_params) = algorithm {
+                            if let Some(ewma_state) = ewma_state {
+                                crate::upstream::lb::p2c_ewma::update_ewma(
+                                    ewma_state,
+                                    &selected.upstream,
+                                    metrics.upstream_time_secs,
+                                    ewma_params,
+                                );
+                            }
                         }
                     }
 

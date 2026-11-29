@@ -223,6 +223,7 @@ impl ModuleLoader for ReverseProxyModuleLoader {
         directives::register_retry_budget_directives(registry);
         directives::register_connection_feature_directives(registry);
         directives::register_affinity_directives(registry);
+        directives::register_algorithm_directives(registry);
     }
 
     #[inline]

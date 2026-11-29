@@ -8,6 +8,7 @@ use crate::types::health::{HealthCheckState, HealthCheckStateMap};
 use crate::types::upstream::ResolvedUpstream;
 use crate::types::ConnectionsTrackState;
 use crate::upstream::affinity::resolve_affinity_index;
+use crate::upstream::lb::p2c_ewma::P2cEwmaParams;
 use crate::upstream::lb::selector::select_backend_index;
 use crate::upstream::lb::{
     ConsistentHashRing, EwmaStateMap, LoadBalancerAlgorithmInner, WeightedRoundRobinState,
@@ -638,7 +639,7 @@ fn test_select_backend_index_p2c_ewma_basic() {
     ];
     let conn_state: ConnectionsTrackState = Arc::new(DashMap::with_hasher(FxBuildHasher));
     let ewma_state: EwmaStateMap = Arc::new(DashMap::with_hasher(FxBuildHasher));
-    let algorithm = LoadBalancerAlgorithmInner::P2cEwma;
+    let algorithm = LoadBalancerAlgorithmInner::P2cEwma(P2cEwmaParams::default());
 
     for _ in 0..100 {
         let idx =
@@ -655,7 +656,7 @@ fn test_select_backend_index_p2c_ewma_prefers_lower_latency() {
     ];
     let conn_state: ConnectionsTrackState = Arc::new(DashMap::with_hasher(FxBuildHasher));
     let ewma_state: EwmaStateMap = Arc::new(DashMap::with_hasher(FxBuildHasher));
-    let algorithm = LoadBalancerAlgorithmInner::P2cEwma;
+    let algorithm = LoadBalancerAlgorithmInner::P2cEwma(P2cEwmaParams::default());
 
     // Initialise trackers so both backends have 0 active connections
     conn_state
@@ -697,7 +698,7 @@ fn test_select_backend_index_p2c_ewma_prefers_fewer_connections() {
     ];
     let conn_state: ConnectionsTrackState = Arc::new(DashMap::with_hasher(FxBuildHasher));
     let ewma_state: EwmaStateMap = Arc::new(DashMap::with_hasher(FxBuildHasher));
-    let algorithm = LoadBalancerAlgorithmInner::P2cEwma;
+    let algorithm = LoadBalancerAlgorithmInner::P2cEwma(P2cEwmaParams::default());
 
     // Equal EWMA latencies
     let params = super::lb::p2c_ewma::P2cEwmaParams::default();

@@ -11,11 +11,12 @@ pub(crate) fn register_core_proxy_directives(
         DirectiveSubblock::default(),
     );
     register_directive_with_link(registry, "upstream", "upstream <url> { ... }", "This directive defines an upstream backend with connection limits, TLS, DNS, and active health check settings.", subblock("http_proxy_upstream"), subblock("http_proxy"));
-    register_directive(
+    register_directive_with_link(
         registry,
         "algorithm",
-        "algorithm <name>",
+        "algorithm <name> { ... }",
         "This directive selects the load balancing algorithm for proxy upstreams.",
+        subblock("http_proxy_algorithm"),
         subblock("http_proxy"),
     );
 }
@@ -401,6 +402,49 @@ pub(crate) fn register_affinity_directives(
         "variable <name>",
         "This directive sets the variable name for hash-based session affinity.",
         subblock("http_proxy_affinity"),
+    );
+}
+
+#[inline]
+pub(crate) fn register_algorithm_directives(
+    registry: &mut ferron_core::directives::DirectiveRegistry,
+) {
+    register_directive(
+        registry,
+        "alpha",
+        "alpha <ewma_alpha>",
+        "This directive sets the EWMA smoothing factor parameter for EWMA load balancing. \
+      Higher values weight the most recent observation more heavily. It must be greater than 0,
+      but less or equal to 1. Used only with `p2c_ewma` load balancing algorithm. Default: 0.3",
+        subblock("http_proxy_algorithm"),
+    );
+    register_directive(
+        registry,
+        "decay_half_life",
+        "decay_half_life <duration>",
+        "This directive sets the half-life in seconds for time-based decay of unused backends. \
+        After this duration without updates, the EWMA decays by 50%. Used only with `p2c_ewma` \
+        load balancing algorithm. Default: 5 seconds",
+        subblock("http_proxy_algorithm"),
+    );
+    register_directive(
+        registry,
+        "connection_penalty",
+        "connection_penalty <value>",
+        "This directive sets the Penalty multiplier applied to active connection count in the \
+        combined score. It must be greater or equal to 0. Used only with `p2c_ewma` load \
+        balancing algorithm. Default: 0.5 (meaning 2 active connections would be \
+        around 1 second of latency)",
+        subblock("http_proxy_algorithm"),
+    );
+    register_directive(
+        registry,
+        "default_ewma",
+        "default_ewma <duration>",
+        "This directive sets the default EWMA value (in seconds) assigned to backends with no \
+        recorded data yet. Used only with `p2c_ewma` load balancing algorithm. Default: 100 \
+        milliseconds",
+        subblock("http_proxy_algorithm"),
     );
 }
 

@@ -77,13 +77,51 @@ fn validate_proxy_entries(
     Ok(())
 }
 
+fn validate_lb_algorithm(
+    block: &ServerConfigurationBlock,
+    ctx: &mut ConfigurationValidatorContext,
+    sub: &mut std::collections::HashSet<String>,
+) -> Result<(), ferron_core::config::validator::ConfigurationValidationError> {
+    ferron_core::validate_nested!(block, used(sub), algorithm, args(1) => [ServerConfigurationValue::String(_, _)]);
+    if let Some(algorithm) = block.directives.get("algorithm").and_then(|a| a.first()) {
+        if algorithm
+            .args
+            .first()
+            .is_some_and(|v| v.as_str() == Some("p2c_ewma"))
+        {
+            if let Some(algo_children) = &algorithm.children {
+                let mut sub = std::collections::HashSet::new();
+                ferron_core::validate_nested!(algo_children, used(sub), alpha, args(1) => [ServerConfigurationValue::Number(_, _) | ServerConfigurationValue::Float(_, _)]);
+                ferron_core::validate_nested!(algo_children, used(sub), connection_penalty, args(1) => [ServerConfigurationValue::Number(_, _) | ServerConfigurationValue::Float(_, _)]);
+                if block.directives.contains_key("decay_half_life") {
+                    sub.insert("decay_half_life".to_string());
+                }
+                validate_duration(block, "decay_half_life")?;
+                if block.directives.contains_key("default_ewma") {
+                    sub.insert("default_ewma".to_string());
+                }
+                validate_duration(block, "default_ewma")?;
+
+                ferron_core::check_unused_subdirectives!(
+                    block,
+                    sub,
+                    &mut ctx.diagnostics,
+                    ctx.scope.clone()
+                );
+            }
+        }
+    }
+
+    Ok(())
+}
+
 fn validate_proxy_block(
     block: &ServerConfigurationBlock,
     ctx: &mut ConfigurationValidatorContext,
 ) -> Result<(), ferron_core::config::validator::ConfigurationValidationError> {
     let mut sub = std::collections::HashSet::new();
 
-    ferron_core::validate_nested!(block, used(sub), algorithm, args(1) => [ServerConfigurationValue::String(_, _)]);
+    validate_lb_algorithm(block, ctx, &mut sub)?;
     validate_circuit_breaker_directives(block, ctx, &mut sub)?;
     ferron_core::validate_nested!(block, used(sub), retry_connection, optional args(1) => [ServerConfigurationValue::Boolean(_, _)] | args(0) => [ServerConfigurationValue::Boolean(_, _)]);
     validate_retry_budget_directives(block, ctx, &mut sub)?;

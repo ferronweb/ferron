@@ -227,7 +227,7 @@ fuzz_target!(|input: &[u8]| {
                 1 => LoadBalancerAlgorithmInner::RoundRobin(WeightedRoundRobinState::new()),
                 2 => LoadBalancerAlgorithmInner::LeastConnections,
                 3 => LoadBalancerAlgorithmInner::TwoRandomChoices,
-                4 => LoadBalancerAlgorithmInner::P2cEwma,
+                4 => LoadBalancerAlgorithmInner::P2cEwma(P2cEwmaParams::default()),
                 _ => unreachable!(),
             };
 

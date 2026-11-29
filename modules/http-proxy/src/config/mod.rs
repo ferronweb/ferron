@@ -13,7 +13,7 @@ use dashmap::DashMap;
 use ferron_core::config::{ServerConfigurationBlock, ServerConfigurationValue};
 use rustls::pki_types::pem::PemObject;
 
-pub use self::types::{CircuitBreakerConfig, ProxyConfig, RetryBudgetConfig};
+pub use self::types::{CircuitBreakerConfig, P2cEwmaParams, ProxyConfig, RetryBudgetConfig};
 pub use crate::types::affinity::{AffinityConfig, AffinityType};
 
 use self::directives::{parse_affinity_entry, parse_request_header_entry};
@@ -112,23 +112,104 @@ fn parse_proxy_block(
                 }
             }
             "algorithm" => {
-                if let Some(val) = entries
-                    .first()
-                    .and_then(|e| e.args.first())
-                    .and_then(|v| v.as_str())
-                {
-                    cfg.algorithm = match val {
-                        "random" => LoadBalancerAlgorithm::Random,
-                        "round_robin" => LoadBalancerAlgorithm::RoundRobin,
-                        "least_conn" => LoadBalancerAlgorithm::LeastConnections,
-                        "two_random" => LoadBalancerAlgorithm::TwoRandomChoices,
-                        "p2c_ewma" => LoadBalancerAlgorithm::P2cEwma,
-                        _ => {
-                            return Err(
-                                format!("Unsupported load balancing algorithm: {val}").into()
-                            )
-                        }
-                    };
+                if let Some(entry) = entries.first() {
+                    if let Some(val) = entry.args.first().and_then(|v| v.as_str()) {
+                        cfg.algorithm = match val {
+                            "random" => LoadBalancerAlgorithm::Random,
+                            "round_robin" => LoadBalancerAlgorithm::RoundRobin,
+                            "least_conn" => LoadBalancerAlgorithm::LeastConnections,
+                            "two_random" => LoadBalancerAlgorithm::TwoRandomChoices,
+                            "p2c_ewma" => {
+                                let mut ewma_params = P2cEwmaParams::default();
+                                if let Some(children) = &entry.children {
+                                    for (name, entries) in children.directives.iter() {
+                                        match name.as_str() {
+                                            "alpha" => {
+                                                if let Some(val) = entries
+                                                    .first()
+                                                    .and_then(|e| e.args.first())
+                                                    .and_then(|v| v.as_number())
+                                                {
+                                                    if (0..=1).contains(&val) {
+                                                        ewma_params.alpha = val as f64;
+                                                    }
+                                                } else if let Some(val) = entries
+                                                    .first()
+                                                    .and_then(|e| e.args.first())
+                                                    .and_then(|v| v.as_float())
+                                                {
+                                                    if (0.0..=1.0).contains(&val) {
+                                                        ewma_params.alpha = val;
+                                                    }
+                                                }
+                                            }
+                                            "decay_half_life" => {
+                                                if let Some(val) = entries
+                                                    .first()
+                                                    .and_then(|e| e.args.first())
+                                                    .and_then(|v| v.as_duration())
+                                                    .map(|d| d.as_secs_f64())
+                                                {
+                                                    if val > 0.0 {
+                                                        ewma_params.decay_half_life_secs = val;
+                                                    }
+                                                }
+                                            }
+                                            "connection_penalty" => {
+                                                if let Some(val) = entries
+                                                    .first()
+                                                    .and_then(|e| e.args.first())
+                                                    .and_then(|v| v.as_number())
+                                                {
+                                                    if val >= 0 {
+                                                        ewma_params.connection_penalty = val as f64;
+                                                    }
+                                                } else if let Some(val) = entries
+                                                    .first()
+                                                    .and_then(|e| e.args.first())
+                                                    .and_then(|v| v.as_float())
+                                                {
+                                                    if val >= 0.0 {
+                                                        ewma_params.connection_penalty = val;
+                                                    }
+                                                }
+                                            }
+                                            "default_ewma" => {
+                                                if let Some(val) = entries
+                                                    .first()
+                                                    .and_then(|e| e.args.first())
+                                                    .and_then(|v| v.as_duration())
+                                                    .map(|d| d.as_secs_f64())
+                                                {
+                                                    // For decayed EWMA, the minimum value is 0
+                                                    // (for infinite elapsed time and for zero
+                                                    // elapsed time => zero EWMA)
+                                                    //
+                                                    // Infinite time is not really possible
+                                                    // (integer overflow, or dying universe,
+                                                    // which at this point cannot run web
+                                                    // servers), but zero time is (at least below
+                                                    // time measurement accuracy, Linux uses
+                                                    // nominal 1ns, with ~20-50ns actual), so
+                                                    // the value would be at least 0, inclusive.
+                                                    if val >= 0.0 {
+                                                        ewma_params.decay_half_life_secs = val;
+                                                    }
+                                                }
+                                            }
+                                            _ => {}
+                                        }
+                                    }
+                                }
+                                LoadBalancerAlgorithm::P2cEwma(ewma_params)
+                            }
+                            _ => {
+                                return Err(
+                                    format!("Unsupported load balancing algorithm: {val}").into()
+                                )
+                            }
+                        };
+                    }
                 }
             }
             "circuit_breaker" => {

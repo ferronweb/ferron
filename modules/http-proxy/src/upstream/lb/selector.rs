@@ -6,7 +6,7 @@ use std::time::Duration;
 use crate::types::circuit::CircuitBreakerStateMap;
 use crate::types::upstream::ResolvedUpstream;
 use crate::types::ConnectionsTrackState;
-use crate::upstream::lb::p2c_ewma::{self, EwmaStateMap, P2cEwmaParams};
+use crate::upstream::lb::p2c_ewma::{self, EwmaStateMap};
 use crate::upstream::lb::LoadBalancerAlgorithmInner;
 
 /// Result of backend selection, including the selected index and
@@ -282,9 +282,7 @@ pub fn select_backend_index(
                 candidate_scores,
             }
         }
-        LoadBalancerAlgorithmInner::P2cEwma => {
-            let params = P2cEwmaParams::default();
-
+        LoadBalancerAlgorithmInner::P2cEwma(params) => {
             let Some(conn_state) = conn_state else {
                 return SelectionResult {
                     index: rand::random_range(0..healthy_indices.len()),
@@ -326,9 +324,9 @@ pub fn select_backend_index(
                 let virtual_conns =
                     slow_start_virtual_conns(circuit_breaker_state, slow_start_duration, upstream);
                 let ewma = ewma_state
-                    .map(|s| p2c_ewma::get_decayed_ewma(s, upstream, &params))
+                    .map(|s| p2c_ewma::get_decayed_ewma(s, upstream, params))
                     .unwrap_or(params.default_ewma);
-                p2c_ewma::compute_score(ewma, active_conns + virtual_conns, &params)
+                p2c_ewma::compute_score(ewma, active_conns + virtual_conns, params)
                     / upstream.weight as f64
             };
 

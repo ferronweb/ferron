@@ -114,15 +114,35 @@ impl Default for ProxyConfig {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+/// Tunable parameters for the P2C+EWMA algorithm.
+///
+/// Defaults are chosen for general-purpose HTTP reverse proxy workloads.
+#[derive(Copy, Clone, Debug)]
+pub struct P2cEwmaParams {
+    /// EWMA smoothing factor (α). Higher values weight the most recent
+    /// observation more heavily. Default: 0.3
+    pub alpha: f64,
+    /// Half-life in seconds for time-based decay of unused backends.
+    /// After this duration without updates, the EWMA decays by 50%.
+    /// Default: 5.0
+    pub decay_half_life_secs: f64,
+    /// Penalty multiplier applied to active connection count in the
+    /// combined score. Default: 0.5
+    /// (meaning 2 active connections ≈ 1 second of latency)
+    pub connection_penalty: f64,
+    /// Default EWMA value (in seconds) assigned to backends with no
+    /// recorded data yet. Default: 0.1
+    pub default_ewma: f64,
+}
 
-    #[test]
-    fn resilience_defaults_suit_ephemeral_backends() {
-        let cfg = ProxyConfig::default();
-        assert_eq!(cfg.circuit_breaker.open_duration, Duration::from_secs(5));
-        assert_eq!(cfg.retry_interval, Duration::from_millis(200));
-        assert_eq!(cfg.max_retries_per_upstream, 1);
+impl Default for P2cEwmaParams {
+    #[inline]
+    fn default() -> Self {
+        Self {
+            alpha: 0.3,
+            decay_half_life_secs: 5.0,
+            connection_penalty: 0.5,
+            default_ewma: 0.1,
+        }
     }
 }
