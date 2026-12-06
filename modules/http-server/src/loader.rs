@@ -537,6 +537,15 @@ fn register_http_server_http_protocol_directives(registry: &mut DirectiveRegistr
     reg(registry, "h2_enable_connect_protocol", "h2_enable_connect_protocol [bool]", "This directive specifies whether the HTTP/2 extended CONNECT protocol is enabled. Default: disabled", false, None, http);
     reg(
         registry,
+        "h2_idle_timeout",
+        "h2_idle_timeout <duration>",
+        "This directive specifies how long an HTTP/2 connection may stay idle with no frame from the peer before Ferron closes it. Accepts a duration string (e.g. 75s, 5m), a number in seconds, or false to disable. Default: 75s",
+        false,
+        None,
+        http,
+    );
+    reg(
+        registry,
         "h3_qpack_max_table_capacity",
         "h3_qpack_max_table_capacity <size>",
         "This directive specifies the maximum QPACK table capacity for HTTP/3.",

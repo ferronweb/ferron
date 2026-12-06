@@ -6,6 +6,10 @@
 
 ### Added
 
+#### HTTP server core
+
+- **HTTP/2 idle connection timeout**: added the `h2_idle_timeout` directive to the `http` block. Idle HTTP/2 connections are now closed after 75 seconds with no frame from the peer (configurable; `false` disables the timeout), so idle connections behind a CDN can no longer pile up without bound and exhaust file descriptors. ([GitHub issue](https://github.com/ferronweb/ferron/issues/1022))
+
 #### Reverse proxy
 
 - **Support for configuring EWMA load balancing parameters**: added `alpha`, `decay_half_life`, `connection_penalty` and `default_ewma` nested directives to the `algorithm` directive inside the reverse proxy configuration.
