@@ -3606,6 +3606,31 @@ pub fn process_block(
                         span: ferronconf::Span { line: 0, column: 0 },
                     }));
             }
+            "h2_idle_timeout" => {
+                let idle_timeout = node
+                    .entries
+                    .first()
+                    .and_then(|e| duration_kdl_to_ferron(&e.value))
+                    .ok_or_else(|| {
+                        anyhow::anyhow!("h2_idle_timeout directive must have timeout duration")
+                    })?;
+                nested_directives
+                    .entry("http".to_string())
+                    .or_insert_with(|| ferronconf::Block {
+                        trailing_comments: HashMap::new(),
+                        blank_lines_before: HashMap::new(),
+                        statements: vec![],
+                        span: ferronconf::Span { line: 0, column: 0 },
+                    })
+                    .statements
+                    .push(ferronconf::Statement::Directive(ferronconf::Directive {
+                        trailing_comment: None,
+                        name: "h2_idle_timeout".to_string(),
+                        args: vec![idle_timeout],
+                        block: None,
+                        span: ferronconf::Span { line: 0, column: 0 },
+                    }));
+            }
             "h2_initial_window_size"
             | "h2_max_frame_size"
             | "h2_max_concurrent_streams"
