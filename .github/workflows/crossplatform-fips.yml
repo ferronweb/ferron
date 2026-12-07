@@ -108,7 +108,7 @@ jobs:
 
       - name: Install packages for cross-compilation
         if: matrix.cross-build == true
-        uses: eclipse-score/apt-install@main
+        uses: eclipse-score/apt-install@v1
         with:
           packages: debootstrap clang-20 lld-20 libclang-20-dev wrk nghttp2-client openssl python3 llvm qemu-user cmake curl
 
