@@ -102,7 +102,7 @@ impl UnixListenerHandle {
                                     ],
                                 );
                                 emit_connection_error_metric(&global_observability, "unix", "accept");
-                                if err.raw_os_error() == Some(24) {
+                                {
                                     zincio::time::sleep(handle_exhaustion_backoff).await;
                                     handle_exhaustion_backoff = handle_exhaustion_backoff.saturating_mul(2);
                                     if handle_exhaustion_backoff > Duration::from_secs(1) {
