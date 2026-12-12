@@ -268,6 +268,13 @@ impl Stage<HttpContext> for DynamicCompressionStage {
             return Ok(());
         }
 
+        // 206 means partial content, and compressing it would invalidate
+        // the Content-Range header relative to the compressed body
+        if response.status() == http::StatusCode::PARTIAL_CONTENT {
+            ctx.res = Some(HttpResponse::Custom(response));
+            return Ok(());
+        }
+
         let content_type = response
             .headers()
             .get(header::CONTENT_TYPE)
@@ -516,5 +523,65 @@ mod tests {
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
             Some("text/html")
         ));
+    }
+
+    #[test]
+    fn test_partial_content_response_is_not_compressed() {
+        use http_body_util::Full;
+        use std::future::Future as _;
+
+        let response = http::Response::builder()
+            .status(http::StatusCode::PARTIAL_CONTENT)
+            .header(http::header::CONTENT_RANGE, "bytes 0-3/16")
+            .body(
+                Full::new(Bytes::from_static(b"data"))
+                    .map_err(|e: std::convert::Infallible| match e {})
+                    .boxed_unsync(),
+            )
+            .unwrap();
+
+        let mut ctx = HttpContext::default();
+        ctx.events = ferron_observability::CompositeEventSink::new(Vec::new());
+        ctx.res = Some(HttpResponse::Custom(response));
+        ctx.extensions.insert::<CapturedStateKey>(CapturedState {
+            accept_encoding: Some("gzip".to_string()),
+            user_agent: None,
+        });
+
+        let stage = DynamicCompressionStage::new();
+        struct NoopWaker;
+        impl std::task::Wake for NoopWaker {
+            fn wake(self: std::sync::Arc<Self>) {}
+        }
+        let waker = std::task::Waker::from(std::sync::Arc::new(NoopWaker));
+        let mut cx = std::task::Context::from_waker(&waker);
+        let mut fut = Box::pin(stage.run_inverse(&mut ctx));
+        loop {
+            match fut.as_mut().poll(&mut cx) {
+                std::task::Poll::Ready(result) => {
+                    result.expect("run_inverse should succeed");
+                    break;
+                }
+                std::task::Poll::Pending => {
+                    panic!("run_inverse should not pend on the skipped path");
+                }
+            }
+        }
+        drop(fut);
+
+        let Some(HttpResponse::Custom(response)) = ctx.res else {
+            panic!("expected a custom response");
+        };
+        assert_eq!(response.status(), http::StatusCode::PARTIAL_CONTENT);
+        assert!(!response.headers().contains_key(http::header::CONTENT_ENCODING));
+        assert_eq!(
+            response
+                .headers()
+                .get(http::header::CONTENT_RANGE)
+                .unwrap()
+                .to_str()
+                .unwrap(),
+            "bytes 0-3/16"
+        );
     }
 }
