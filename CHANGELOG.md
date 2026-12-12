@@ -28,6 +28,10 @@
 - **Proper extended CONNECT support**: previously, extended CONNECT requests for HTTP/2 and HTTP/3 were not handled correctly, which could lead to connection stalls or dropped connections. This has been fixed.
 - **`mtls.cn` variable fix**: fixed `mtls.cn` resolving to an empty string due to improper parsing of the common name (CN) of the client certificate. ([GitHub issue](https://github.com/ferronweb/ferron/issues/1027))
 
+#### HTTP cache
+
+- **Private cache key collision fix**: cookie values longer than 256 characters were truncated when building the private cache key, so distinct long cookie values sharing a prefix could collide and serve another client's private response. Longer values are now hashed in full instead of truncated.
+
 #### Reverse proxy
 
 - **Cookie affinity fix**: the reverse proxy no longer sets an affinity cookie when using cookie-based affinity and it is already set.

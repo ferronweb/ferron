@@ -481,13 +481,35 @@ fn private_key_caps_cookie_components_and_value_length() {
     let key = build_private_cache_key(&cookies, None, &vary_names).unwrap();
     assert_eq!(key.matches("cookie:").count(), 8);
 
-    // Individual cookie values longer than the cap are truncated.
+    // Individual cookie values longer than the cap are hashed, keeping
+    // the key bounded without losing the distinguishing suffix.
     let mut long = ahash::AHashMap::default();
     let long_value = "x".repeat(1000);
     long.insert("lsc_private".to_string(), long_value);
     let key = build_private_cache_key(&long, None, &[]).unwrap();
     assert!(key.contains("cookie:lsc_private="));
     assert!(key.split('=').next_back().unwrap().len() <= 256);
+}
+
+#[test]
+fn private_key_distinguishes_long_cookie_values_beyond_cap() {
+    let shared_prefix = "x".repeat(300);
+
+    let mut cookies_a = ahash::AHashMap::default();
+    cookies_a.insert(
+        "lsc_private".to_string(),
+        format!("{shared_prefix}-user-a"),
+    );
+    let mut cookies_b = ahash::AHashMap::default();
+    cookies_b.insert(
+        "lsc_private".to_string(),
+        format!("{shared_prefix}-user-b"),
+    );
+
+    let key_a = build_private_cache_key(&cookies_a, None, &[]).unwrap();
+    let key_b = build_private_cache_key(&cookies_b, None, &[]).unwrap();
+    assert_ne!(key_a, key_b);
+    assert_eq!(build_private_cache_key(&cookies_a, None, &[]), Some(key_a));
 }
 
 #[test]
