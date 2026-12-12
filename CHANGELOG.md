@@ -28,6 +28,10 @@
 - **Proper extended CONNECT support**: previously, extended CONNECT requests for HTTP/2 and HTTP/3 were not handled correctly, which could lead to connection stalls or dropped connections. This has been fixed.
 - **`mtls.cn` variable fix**: fixed `mtls.cn` resolving to an empty string due to improper parsing of the common name (CN) of the client certificate. ([GitHub issue](https://github.com/ferronweb/ferron/issues/1027))
 
+#### Configuration
+
+- **Invalid duration values fix**: numeric duration values that are negative, non-finite or too large no longer panic the server on configuration load or reload. They are now treated like the string form and rejected as invalid durations.
+
 #### Reverse proxy
 
 - **Cookie affinity fix**: the reverse proxy no longer sets an affinity cookie when using cookie-based affinity and it is already set.
