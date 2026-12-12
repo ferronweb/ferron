@@ -28,6 +28,10 @@
 - **Proper extended CONNECT support**: previously, extended CONNECT requests for HTTP/2 and HTTP/3 were not handled correctly, which could lead to connection stalls or dropped connections. This has been fixed.
 - **`mtls.cn` variable fix**: fixed `mtls.cn` resolving to an empty string due to improper parsing of the common name (CN) of the client certificate. ([GitHub issue](https://github.com/ferronweb/ferron/issues/1027))
 
+#### Basic authentication
+
+- **Brute-force tracker creation fix**: checking whether an IP is locked out (or its retry delay) no longer creates an empty attempt tracker for that IP. Trackers are now only created when a failed attempt is recorded.
+
 #### Reverse proxy
 
 - **Cookie affinity fix**: the reverse proxy no longer sets an affinity cookie when using cookie-based affinity and it is already set.
