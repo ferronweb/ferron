@@ -468,3 +468,26 @@ async fn rejection_logs_every_request_when_opted_in() {
         "opted-in per-request rejections must all be logged"
     );
 }
+
+#[test]
+fn make_response_clamps_retry_after() {
+    fn retry_after(secs: f64) -> String {
+        let HttpResponse::BuiltinError(_, Some(headers)) =
+            RateLimitEngine::make_response(429, secs)
+        else {
+            panic!("expected a builtin error response with headers");
+        };
+        headers
+            .get(http::header::RETRY_AFTER)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .to_string()
+    }
+
+    assert_eq!(retry_after(0.2), "1");
+    assert_eq!(retry_after(42.2), "43");
+    assert_eq!(retry_after(f64::INFINITY), "3600");
+    assert_eq!(retry_after(1e30), "3600");
+    assert_eq!(retry_after(f64::NAN), "1");
+}
