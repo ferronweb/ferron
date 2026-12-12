@@ -141,9 +141,9 @@ pub(super) fn build_vary_rule(
             if token.is_empty() {
                 continue;
             }
-            let name = HeaderName::from_bytes(token.as_bytes())
-                .map_err(|error| PipelineError::custom(error.to_string()))?;
-            header_names.insert(name);
+            if let Ok(name) = HeaderName::from_bytes(token.as_bytes()) {
+                header_names.insert(name);
+            }
         }
     }
     let mut header_names: Vec<_> = header_names.into_iter().collect();
@@ -260,5 +260,33 @@ mod tests {
             .expect("rule builds")
             .expect("rule present");
         assert_eq!(rule.value.as_deref(), Some("device_class"));
+    }
+
+    #[test]
+    fn vary_rule_skips_invalid_header_tokens() {
+        let config = CacheConfig::default();
+        let vary = crate::lscache::LiteSpeedVary::default();
+
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            http::header::VARY,
+            http::HeaderValue::from_static("Bad Header, Accept-Language"),
+        );
+        let rule = build_vary_rule(&headers, &config, &vary, false)
+            .expect("rule builds")
+            .expect("rule present");
+        assert!(rule
+            .header_names
+            .iter()
+            .any(|name| name.as_str() == "accept-language"));
+
+        headers.insert(
+            http::header::VARY,
+            http::HeaderValue::from_static("Bad Header"),
+        );
+        let rule = build_vary_rule(&headers, &config, &vary, false)
+            .expect("rule builds")
+            .expect("rule present");
+        assert!(rule.header_names.is_empty());
     }
 }
