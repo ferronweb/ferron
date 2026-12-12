@@ -127,7 +127,11 @@ impl ConcurrentTokenBucket {
             throttled = true;
             let wait_time = self.time_until_available(n).await;
             if wait_time > 0.0 && wait_time.is_finite() {
-                sleep_for_throttle(std::time::Duration::from_secs_f64(wait_time)).await;
+                match std::time::Duration::try_from_secs_f64(wait_time) {
+                    Ok(duration) => sleep_for_throttle(duration).await,
+                    // A wait too large to represent would hang forever; break instead.
+                    Err(_) => return throttled,
+                }
             } else if !wait_time.is_finite() {
                 // Zero refill rate would wait forever; break to avoid hanging.
                 return throttled;
@@ -231,5 +235,15 @@ mod tests {
             .count();
 
         assert_eq!(successes, 5, "exactly 5 of 10 should succeed");
+    }
+
+    #[test]
+    fn consume_returns_throttled_on_overflowing_wait() {
+        let bucket = ConcurrentTokenBucket::new(10, 1e-30);
+        let throttled = futures_executor::block_on(async {
+            assert!(bucket.try_consume(10).await);
+            bucket.consume(1).await
+        });
+        assert!(throttled);
     }
 }
