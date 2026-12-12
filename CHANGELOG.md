@@ -30,7 +30,7 @@
 
 #### HTTP cache
 
-- **Invalid `Vary` header fix**: an invalid token in an origin `Vary` header no longer fails the cache inverse stage and turns the response into a 500. Invalid tokens are skipped, valid ones still apply.
+- **Invalid `Vary` header fix**: an invalid token in an origin `Vary` header no longer fails the cache inverse stage and turns the response into a 500. Such responses are now served without being cached, since the invalid token may be a malformed spelling of a header the origin intended requests to vary on.
 
 #### Reverse proxy
 
