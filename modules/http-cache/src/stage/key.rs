@@ -141,9 +141,15 @@ pub(super) fn build_vary_rule(
             if token.is_empty() {
                 continue;
             }
-            let name = HeaderName::from_bytes(token.as_bytes())
-                .map_err(|error| PipelineError::custom(error.to_string()))?;
-            header_names.insert(name);
+            if let Ok(name) = HeaderName::from_bytes(token.as_bytes()) {
+                header_names.insert(name);
+            } else {
+                // An invalid token likely names an intended vary dimension in
+                // a malformed way. Serve the response, but do not cache it:
+                // caching it without that dimension could serve the wrong
+                // variant to later clients.
+                return Ok(None);
+            }
         }
     }
     let mut header_names: Vec<_> = header_names.into_iter().collect();
@@ -260,5 +266,44 @@ mod tests {
             .expect("rule builds")
             .expect("rule present");
         assert_eq!(rule.value.as_deref(), Some("device_class"));
+    }
+
+    #[test]
+    fn vary_rule_rejects_invalid_header_tokens() {
+        let config = CacheConfig::default();
+        let vary = crate::lscache::LiteSpeedVary::default();
+
+        // Any invalid token makes the response uncacheable, even alongside
+        // valid tokens: the invalid one may be a malformed spelling of a
+        // header the origin intended requests to vary on.
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            http::header::VARY,
+            http::HeaderValue::from_static("Bad Header, Accept-Language"),
+        );
+        assert!(build_vary_rule(&headers, &config, &vary, false)
+            .expect("rule builds")
+            .is_none());
+
+        headers.insert(
+            http::header::VARY,
+            http::HeaderValue::from_static("Bad Header"),
+        );
+        assert!(build_vary_rule(&headers, &config, &vary, false)
+            .expect("rule builds")
+            .is_none());
+
+        // Valid tokens are unaffected.
+        headers.insert(
+            http::header::VARY,
+            http::HeaderValue::from_static("Accept-Language"),
+        );
+        let rule = build_vary_rule(&headers, &config, &vary, false)
+            .expect("rule builds")
+            .expect("rule present");
+        assert!(rule
+            .header_names
+            .iter()
+            .any(|name| name.as_str() == "accept-language"));
     }
 }
