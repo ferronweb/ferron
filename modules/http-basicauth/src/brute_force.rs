@@ -136,14 +136,7 @@ impl BruteForceEngine {
         }
 
         let ip = ip.to_canonical();
-        let tracker = if let Some(tracker) = self.trackers.get(&ip) {
-            tracker
-        } else {
-            self.trackers
-                .entry(ip)
-                .or_insert_with(AttemptTracker::new)
-                .downgrade()
-        };
+        let tracker = self.trackers.get(&ip)?;
         tracker.retry_after()
     }
 
@@ -156,23 +149,17 @@ impl BruteForceEngine {
         }
 
         let ip = ip.to_canonical();
-        let tracker = if let Some(tracker) = self.trackers.get(&ip) {
-            tracker
-        } else {
-            self.trackers
-                .entry(ip)
-                .or_insert_with(AttemptTracker::new)
-                .downgrade()
+        let Some(tracker) = self.trackers.get(&ip) else {
+            return false;
         };
         if tracker.is_locked() {
             return true;
         }
         if tracker.locked_until.is_some() {
             drop(tracker);
-            self.trackers
-                .entry(ip)
-                .or_insert_with(AttemptTracker::new)
-                .clear();
+            if let Some(mut tracker) = self.trackers.get_mut(&ip) {
+                tracker.clear();
+            }
         }
 
         false
@@ -323,5 +310,14 @@ mod tests {
         // The trackers should still exist (they have recent attempts)
         assert!(!engine.is_locked("10.0.0.1".parse().unwrap()));
         assert!(!engine.is_locked("10.0.0.2".parse().unwrap()));
+    }
+
+    #[test]
+    fn reads_do_not_create_trackers() {
+        let engine = BruteForceEngine::new(make_test_config());
+        let ip: IpAddr = "192.0.2.1".parse().unwrap();
+        assert!(!engine.is_locked(ip));
+        assert_eq!(engine.retry_after(ip), None);
+        assert!(engine.trackers.is_empty());
     }
 }
