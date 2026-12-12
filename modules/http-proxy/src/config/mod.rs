@@ -193,7 +193,7 @@ fn parse_proxy_block(
                                                     // nominal 1ns, with ~20-50ns actual), so
                                                     // the value would be at least 0, inclusive.
                                                     if val >= 0.0 {
-                                                        ewma_params.decay_half_life_secs = val;
+                                                        ewma_params.default_ewma = val;
                                                     }
                                                 }
                                             }
@@ -350,4 +350,77 @@ fn parse_proxy_block(
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ferron_core::config::layer::LayeredConfiguration;
+    use ferron_core::config::{
+        ServerConfigurationBlock, ServerConfigurationDirectiveEntry, ServerConfigurationValue,
+    };
+    use ferron_http::HttpContext;
+    use rustc_hash::FxHashMap;
+    use std::sync::Arc;
+
+    fn entry(
+        args: &[&str],
+        children: Option<ServerConfigurationBlock>,
+    ) -> ServerConfigurationDirectiveEntry {
+        ServerConfigurationDirectiveEntry {
+            args: args
+                .iter()
+                .map(|arg| ServerConfigurationValue::String((*arg).to_string(), None))
+                .collect(),
+            children,
+            span: None,
+        }
+    }
+
+    fn block(
+        directives: Vec<(&str, Vec<ServerConfigurationDirectiveEntry>)>,
+    ) -> ServerConfigurationBlock {
+        let mut map = FxHashMap::default();
+        for (name, entries) in directives {
+            map.insert(name.to_string(), entries);
+        }
+        ServerConfigurationBlock {
+            directives: Arc::new(map),
+            matchers: FxHashMap::default(),
+            span: None,
+        }
+    }
+
+    #[test]
+    fn parse_p2c_ewma_default_ewma_does_not_change_decay_half_life() {
+        let algorithm_children = block(vec![
+            ("default_ewma", vec![entry(&["2s"], None)]),
+            ("decay_half_life", vec![entry(&["9s"], None)]),
+        ]);
+        let proxy_children = block(vec![(
+            "algorithm",
+            vec![entry(&["p2c_ewma"], Some(algorithm_children))],
+        )]);
+        let proxy_block = block(vec![(
+            "proxy",
+            vec![entry(&["http://127.0.0.1:9000"], Some(proxy_children))],
+        )]);
+
+        let mut configuration = LayeredConfiguration::new();
+        configuration.add_layer(Arc::new(proxy_block));
+        let mut ctx = HttpContext::default();
+        ctx.configuration = configuration;
+
+        let cfg = parse_proxy_config(&ctx)
+            .expect("proxy config should parse")
+            .expect("proxy config should be present");
+
+        match cfg.algorithm {
+            LoadBalancerAlgorithm::P2cEwma(params) => {
+                assert_eq!(params.default_ewma, 2.0);
+                assert_eq!(params.decay_half_life_secs, 9.0);
+            }
+            other => panic!("expected p2c_ewma algorithm, got {other:?}"),
+        }
+    }
 }
