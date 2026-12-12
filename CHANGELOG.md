@@ -37,6 +37,7 @@
 #### Forwarded authentication
 
 - **Forwarded auth `Content-*` header fix**: when the original requests specifies a content header (for example, `Content-Length`), it got passed through to the authentication backend, interfering with the request. This has been fix to strip away `Content-*` headers by default. ([GitHub issue](https://github.com/ferronweb/ferron/issues/1029))
+- **Auth connection wait fix**: waiting for a pooled authentication connection to become ready could panic when readiness arrived after the wait deadline had elapsed. The deadline is now checked directly.
 
 ## Ferron 3.0.0-rc.11
 
