@@ -41,6 +41,7 @@
 #### HTTP cache
 
 - **Cache zone selection fix**: previously, if a cache zone is defined in global scope, it was applied instead of the default global zone even when not explicitly defined in host blocks. This has been fixed to skip cache zone definitions (with blocks) while checking which cache zone to use (instead relying on cache zone references).
+- **Cache varied by conditionals fix**: previously, conditional-based cache settings might not have worked correctly, as they would be themselves cached per-host.
 
 ## Ferron 3.0.0-rc.11
 

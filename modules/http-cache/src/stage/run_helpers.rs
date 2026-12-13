@@ -8,6 +8,7 @@ use std::sync::Arc;
 use ferron_core::pipeline::PipelineError;
 use ferron_http::{HttpContext, HttpResponse};
 
+use crate::config::parse_cache_config;
 use crate::lscache::{
     collect_lsc_cookies, parse_litespeed_cache_control, parse_litespeed_purge,
     parse_litespeed_tags, parse_litespeed_vary, PurgeOperation, PurgeSelector,
@@ -44,7 +45,7 @@ pub(super) async fn run_forward(
     stage: &HttpCacheStage,
     ctx: &mut HttpContext,
 ) -> Result<bool, PipelineError> {
-    let config = stage.get_config(ctx);
+    let config = parse_cache_config(&ctx.configuration);
 
     if !config.enabled {
         return Ok(true);

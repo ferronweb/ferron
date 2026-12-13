@@ -101,35 +101,38 @@ impl Default for CacheConfig {
     }
 }
 
+#[inline]
 pub fn parse_cache_config(configuration: &LayeredConfiguration) -> CacheConfig {
     let enabled = parse_cache_enabled(configuration);
+    let cache_blocks = cache_blocks(configuration);
+
     let max_response_size = get_nested_non_negative_usize(
-        configuration,
+        &cache_blocks,
         "max_response_size",
         DEFAULT_MAX_CACHE_RESPONSE_SIZE,
     );
     let litespeed_override_cache_control =
-        get_nested_bool(configuration, "litespeed_override_cache_control", false);
-    let emit_litespeed_headers = get_nested_bool(configuration, "emit_litespeed_headers", false);
+        get_nested_bool(&cache_blocks, "litespeed_override_cache_control", false);
+    let emit_litespeed_headers = get_nested_bool(&cache_blocks, "emit_litespeed_headers", false);
     let ignore_request_cache_control =
-        get_nested_bool(configuration, "ignore_request_cache_control", false);
+        get_nested_bool(&cache_blocks, "ignore_request_cache_control", false);
 
     let enable_stale_while_revalidate =
-        get_nested_bool(configuration, "enable_stale_while_revalidate", true);
-    let enable_stale_if_error = get_nested_bool(configuration, "enable_stale_if_error", true);
+        get_nested_bool(&cache_blocks, "enable_stale_while_revalidate", true);
+    let enable_stale_if_error = get_nested_bool(&cache_blocks, "enable_stale_if_error", true);
     let coalesce_timeout = std::time::Duration::from_secs(get_nested_non_negative_usize(
-        configuration,
+        &cache_blocks,
         "coalesce_timeout",
         DEFAULT_COALESCE_TIMEOUT_SECS as usize,
     ) as u64);
 
-    let vary_headers = collect_header_names(configuration, "vary");
-    let vary_cookies = collect_string_values(configuration, "vary_cookies");
-    let ignored_store_headers = collect_header_names(configuration, "ignore");
-    let purge_method = get_nested_bool(configuration, "purge_method", false);
-    let purge_allowed_ips = collect_purge_allowed_ips(configuration);
-    let purge_propagation = parse_purge_propagation(configuration);
-    let zone = parse_zone_name(configuration);
+    let vary_headers = collect_header_names(&cache_blocks, "vary");
+    let vary_cookies = collect_string_values(&cache_blocks, "vary_cookies");
+    let ignored_store_headers = collect_header_names(&cache_blocks, "ignore");
+    let purge_method = get_nested_bool(&cache_blocks, "purge_method", false);
+    let purge_allowed_ips = collect_purge_allowed_ips(&cache_blocks);
+    let purge_propagation = parse_purge_propagation(&cache_blocks);
+    let zone = parse_zone_name(&cache_blocks);
 
     CacheConfig {
         enabled,
@@ -152,7 +155,11 @@ pub fn parse_cache_config(configuration: &LayeredConfiguration) -> CacheConfig {
 
 #[inline]
 pub fn parse_max_entries(configuration: &LayeredConfiguration) -> usize {
-    get_nested_non_negative_usize(configuration, "max_entries", DEFAULT_MAX_CACHE_ENTRIES)
+    get_nested_non_negative_usize(
+        &cache_blocks(configuration),
+        "max_entries",
+        DEFAULT_MAX_CACHE_ENTRIES,
+    )
 }
 
 /// Check whether the host-level cache block explicitly specifies `max_entries`.
@@ -173,6 +180,7 @@ pub fn has_host_max_entries(configuration: &LayeredConfiguration) -> bool {
     false
 }
 
+#[inline]
 fn parse_cache_enabled(configuration: &LayeredConfiguration) -> bool {
     for entry in configuration.get_entries("cache", true) {
         if let Some(value) = entry.args.first().and_then(|value| value.as_boolean()) {
@@ -193,20 +201,26 @@ fn parse_cache_enabled(configuration: &LayeredConfiguration) -> bool {
     false
 }
 
+#[inline]
 fn get_nested_non_negative_usize(
-    configuration: &LayeredConfiguration,
+    cache_blocks: &[&ServerConfigurationBlock],
     directive: &str,
     default: usize,
 ) -> usize {
-    find_nested_value(configuration, directive)
+    find_nested_value(cache_blocks, directive)
         .and_then(|value| value.as_number())
         .map(|value| value.max(0) as usize)
         .unwrap_or(default)
 }
 
-fn get_nested_bool(configuration: &LayeredConfiguration, directive: &str, default: bool) -> bool {
-    cache_blocks(configuration)
-        .into_iter()
+#[inline]
+fn get_nested_bool(
+    cache_blocks: &[&ServerConfigurationBlock],
+    directive: &str,
+    default: bool,
+) -> bool {
+    cache_blocks
+        .iter()
         .find_map(|block| {
             block.directives.get(directive).and_then(|entries| {
                 entries.first().map(|entry| {
@@ -221,18 +235,23 @@ fn get_nested_bool(configuration: &LayeredConfiguration, directive: &str, defaul
         .unwrap_or(default)
 }
 
+#[inline]
 fn find_nested_value<'a>(
-    configuration: &'a LayeredConfiguration,
+    cache_blocks: &[&'a ServerConfigurationBlock],
     directive: &str,
 ) -> Option<&'a ferron_core::config::ServerConfigurationValue> {
-    cache_blocks(configuration)
-        .into_iter()
+    cache_blocks
+        .iter()
         .find_map(|block| block.get_value(directive))
 }
 
-fn collect_header_names(configuration: &LayeredConfiguration, directive: &str) -> Vec<HeaderName> {
+#[inline]
+fn collect_header_names(
+    cache_blocks: &[&ServerConfigurationBlock],
+    directive: &str,
+) -> Vec<HeaderName> {
     let mut names = Vec::new();
-    for block in cache_blocks(configuration) {
+    for block in cache_blocks {
         if let Some(entries) = block.directives.get(directive) {
             for entry in entries {
                 for arg in &entry.args {
@@ -250,9 +269,13 @@ fn collect_header_names(configuration: &LayeredConfiguration, directive: &str) -
     names
 }
 
-fn collect_string_values(configuration: &LayeredConfiguration, directive: &str) -> Vec<String> {
+#[inline]
+fn collect_string_values(
+    cache_blocks: &[&ServerConfigurationBlock],
+    directive: &str,
+) -> Vec<String> {
     let mut values = Vec::new();
-    for block in cache_blocks(configuration) {
+    for block in cache_blocks {
         if let Some(entries) = block.directives.get(directive) {
             for entry in entries {
                 for arg in &entry.args {
@@ -269,9 +292,10 @@ fn collect_string_values(configuration: &LayeredConfiguration, directive: &str) 
     values
 }
 
-fn collect_purge_allowed_ips(configuration: &LayeredConfiguration) -> Vec<IpCidr> {
+#[inline]
+fn collect_purge_allowed_ips(cache_blocks: &[&ServerConfigurationBlock]) -> Vec<IpCidr> {
     let mut ips = Vec::new();
-    for block in cache_blocks(configuration) {
+    for block in cache_blocks {
         if let Some(entries) = block.directives.get("purge_allowed_ips") {
             for entry in entries {
                 for arg in &entry.args {
@@ -287,6 +311,7 @@ fn collect_purge_allowed_ips(configuration: &LayeredConfiguration) -> Vec<IpCidr
     ips
 }
 
+#[inline]
 fn cache_blocks(configuration: &LayeredConfiguration) -> Vec<&ServerConfigurationBlock> {
     configuration
         .get_entries("cache", true)
@@ -295,8 +320,9 @@ fn cache_blocks(configuration: &LayeredConfiguration) -> Vec<&ServerConfiguratio
         .collect()
 }
 
-fn parse_purge_propagation(configuration: &LayeredConfiguration) -> PurgePropagationConfig {
-    let propagation_block = cache_blocks(configuration).into_iter().find_map(|block| {
+#[inline]
+fn parse_purge_propagation(cache_blocks: &[&ServerConfigurationBlock]) -> PurgePropagationConfig {
+    let propagation_block = cache_blocks.iter().find_map(|block| {
         block
             .directives
             .get("purge_propagation")
@@ -343,8 +369,9 @@ fn parse_purge_propagation(configuration: &LayeredConfiguration) -> PurgePropaga
 ///
 /// Returns the zone name as a `CacheZoneId::Named` if `zone "name"` is present,
 /// or `None` if no explicit zone directive exists.
-fn parse_zone_name(configuration: &LayeredConfiguration) -> Option<CacheZoneId> {
-    for block in cache_blocks(configuration) {
+#[inline]
+fn parse_zone_name(cache_blocks: &[&ServerConfigurationBlock]) -> Option<CacheZoneId> {
+    for block in cache_blocks {
         if let Some(entries) = block.directives.get("zone") {
             if let Some(entry) = entries.first() {
                 if entry.children.is_some() {
@@ -363,6 +390,7 @@ fn parse_zone_name(configuration: &LayeredConfiguration) -> Option<CacheZoneId> 
 ///
 /// Looks for `zone "name" { max_entries = N }` inside the global cache block.
 /// Returns `Some(max_entries)` if the zone is defined, `None` otherwise.
+#[inline]
 pub fn parse_global_zone_max_entries(
     configuration: &LayeredConfiguration,
     zone_name: &str,
@@ -403,6 +431,7 @@ pub fn parse_global_zone_max_entries(
 /// A global zone exists when the global `cache` block contains `max_entries`
 /// but does NOT contain any explicit `zone` blocks. In this case, all hosts
 /// without an explicit `zone` directive share the global cache store.
+#[inline]
 pub fn has_global_zone(configuration: &LayeredConfiguration) -> bool {
     for entry in configuration.get_entries("cache", true) {
         if let Some(children) = &entry.children {
@@ -429,6 +458,7 @@ pub struct PersistConfig {
 }
 
 impl Default for PersistConfig {
+    #[inline]
     fn default() -> Self {
         Self {
             dir: None,
@@ -449,6 +479,7 @@ impl Default for PersistConfig {
 /// 3. The global `cache` block.
 ///
 /// Durations below `MIN_PERSIST_INTERVAL` are clamped up to it.
+#[inline]
 pub fn resolve_persist_config(
     zone: &CacheZoneId,
     configuration: &LayeredConfiguration,
@@ -509,6 +540,7 @@ pub fn resolve_persist_config(
 }
 
 /// The `cache` blocks declared by a single configuration layer.
+#[inline]
 fn cache_block_children<'a>(
     layer: &'a ServerConfigurationBlock,
 ) -> impl Iterator<Item = &'a ServerConfigurationBlock> + 'a {
@@ -521,6 +553,7 @@ fn cache_block_children<'a>(
 }
 
 /// The `zone "name" { ... }` block inside the global `cache` block, if any.
+#[inline]
 fn named_zone_block<'a>(
     configuration: &'a LayeredConfiguration,
     zone_name: &str,
@@ -546,6 +579,7 @@ fn named_zone_block<'a>(
     None
 }
 
+#[inline]
 fn block_persist_dir(block: &ServerConfigurationBlock) -> Option<PathBuf> {
     block
         .directives
@@ -557,6 +591,7 @@ fn block_persist_dir(block: &ServerConfigurationBlock) -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
+#[inline]
 fn block_persist_interval(block: &ServerConfigurationBlock) -> Option<Duration> {
     let value = block
         .directives
@@ -568,6 +603,7 @@ fn block_persist_interval(block: &ServerConfigurationBlock) -> Option<Duration> 
     parse_duration(value).ok()
 }
 
+#[inline]
 fn block_persist_private(block: &ServerConfigurationBlock) -> Option<bool> {
     block
         .directives

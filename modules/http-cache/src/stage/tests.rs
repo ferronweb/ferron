@@ -829,93 +829,17 @@ fn coalesce_timeout_defaults_and_parses() {
         layered
     }
 
-    let config = super::parse_cache_config(&layered_config(None));
+    let config = crate::config::parse_cache_config(&layered_config(None));
     assert_eq!(
         config.coalesce_timeout,
         std::time::Duration::from_secs(5),
         "coalesce_timeout must default to 5 seconds"
     );
 
-    let config = super::parse_cache_config(&layered_config(Some(2)));
+    let config = crate::config::parse_cache_config(&layered_config(Some(2)));
     assert_eq!(
         config.coalesce_timeout,
         std::time::Duration::from_secs(2),
         "coalesce_timeout must parse integer seconds"
     );
-}
-
-#[test]
-fn config_cache_is_keyed_per_host_and_cleared_on_reload() {
-    use ferron_core::config::layer::LayeredConfiguration;
-    use ferron_core::config::{
-        ServerConfigurationBlock, ServerConfigurationDirectiveEntry, ServerConfigurationValue,
-    };
-    use rustc_hash::FxHashMap;
-    use std::sync::Arc;
-
-    fn layered_config(max_response_size: u64) -> LayeredConfiguration {
-        let entry = ServerConfigurationDirectiveEntry {
-            args: vec![ServerConfigurationValue::Number(
-                max_response_size as i64,
-                None,
-            )],
-            children: None,
-            span: None,
-        };
-
-        let mut inner_directives = FxHashMap::default();
-        inner_directives.insert("max_response_size".to_string(), vec![entry]);
-        let inner_block = ServerConfigurationBlock {
-            directives: Arc::new(inner_directives),
-            matchers: FxHashMap::default(),
-            span: None,
-        };
-
-        let mut outer_directives = FxHashMap::default();
-        outer_directives.insert(
-            "cache".to_string(),
-            vec![ServerConfigurationDirectiveEntry {
-                args: vec![],
-                children: Some(inner_block),
-                span: None,
-            }],
-        );
-        let block = ServerConfigurationBlock {
-            directives: Arc::new(outer_directives),
-            matchers: FxHashMap::default(),
-            span: None,
-        };
-
-        let mut layered = LayeredConfiguration::new();
-        layered.add_layer(Arc::new(block));
-        layered
-    }
-
-    let stage = HttpCacheStage::new(crate::store::persist::writer::PersistManager::new());
-    let mut ctx_a = test_context("/a");
-    ctx_a.hostname = Some("a.example.com".to_string());
-    ctx_a.configuration = layered_config(1024);
-    let mut ctx_b = test_context("/b");
-    ctx_b.hostname = Some("b.example.com".to_string());
-    ctx_b.configuration = layered_config(2048);
-
-    let config_a = stage.get_config(&ctx_a);
-    assert_eq!(config_a.max_response_size, 1024);
-    assert!(config_a.enabled);
-    assert_eq!(stage.configs.len(), 1);
-
-    let config_b = stage.get_config(&ctx_b);
-    assert_eq!(config_b.max_response_size, 2048);
-    assert_eq!(stage.configs.len(), 2);
-
-    assert_eq!(stage.get_config(&ctx_a).max_response_size, 1024);
-    assert_eq!(stage.configs.len(), 2);
-
-    ferron_core::admin::ADMIN_METRICS
-        .reload_metrics
-        .write()
-        .active_generation += 1;
-
-    assert_eq!(stage.get_config(&ctx_b).max_response_size, 2048);
-    assert_eq!(stage.configs.len(), 1);
 }

@@ -22,9 +22,7 @@ use http::HeaderMap;
 use rustc_hash::FxHashMap;
 use typemap_rev::TypeMapKey;
 
-use crate::config::{
-    parse_cache_config, parse_max_entries, resolve_persist_config, CacheConfig, CacheZoneId,
-};
+use crate::config::{parse_max_entries, resolve_persist_config, CacheConfig, CacheZoneId};
 use crate::policy::{CacheScope, RequestCachePolicy};
 use crate::store::persist::writer::{
     restore_zone, sanitize_zone_label, PersistManager, RestoreStop,
@@ -40,7 +38,7 @@ impl TypeMapKey for RequestStateKey {
 }
 
 pub(super) struct RequestState {
-    config: Arc<CacheConfig>,
+    config: CacheConfig,
     zone_id: CacheZoneId,
     base_key: String,
     request_headers: HeaderMap,
@@ -105,10 +103,6 @@ pub struct HttpCacheStage {
     zones: Arc<DashMap<CacheZoneId, Arc<CacheStore>>>,
     /// Config generation at which each zone's `max_entries` was last applied.
     zone_generations: Arc<DashMap<CacheZoneId, ZoneGeneration>>,
-    /// Parsed cache configs keyed by hostname, cleared on config reload.
-    configs: Arc<DashMap<String, Arc<CacheConfig>>>,
-    /// Config generation at which `configs` was last filled.
-    config_generation: Arc<AtomicU64>,
     /// Process-wide persistence manager (journal writer thread).
     persist: Arc<PersistManager>,
 }
@@ -119,35 +113,8 @@ impl HttpCacheStage {
         Self {
             zones: Arc::new(DashMap::new()),
             zone_generations: Arc::new(DashMap::new()),
-            configs: Arc::new(DashMap::new()),
-            config_generation: Arc::new(AtomicU64::new(0)),
             persist,
         }
-    }
-
-    /// Get the cache config for the request's hostname, parsing it once per
-    /// hostname per configuration generation. The configuration can differ
-    /// per host within a generation, so the cache is keyed by hostname
-    /// rather than by generation alone.
-    #[inline]
-    fn get_config(&self, ctx: &HttpContext) -> Arc<CacheConfig> {
-        let current_gen = active_config_generation();
-        if self.config_generation.load(Ordering::Relaxed) != current_gen {
-            self.configs.clear();
-            self.config_generation.store(current_gen, Ordering::Relaxed);
-        }
-        let hostname = ctx
-            .hostname
-            .clone()
-            .unwrap_or_else(|| "_default".to_string());
-        if let Some(config) = self.configs.get(&hostname) {
-            // Fast path (read lock instead of write lock)
-            return config.clone();
-        }
-        self.configs
-            .entry(hostname)
-            .or_insert_with(|| Arc::new(parse_cache_config(&ctx.configuration)))
-            .clone()
     }
 
     /// Get or create a `CacheStore` for the given zone, updating `max_entries`
