@@ -38,6 +38,10 @@
 
 - **Forwarded auth `Content-*` header fix**: when the original requests specifies a content header (for example, `Content-Length`), it got passed through to the authentication backend, interfering with the request. This has been fix to strip away `Content-*` headers by default. ([GitHub issue](https://github.com/ferronweb/ferron/issues/1029))
 
+#### HTTP cache
+
+- **Cache zone selection fix**: previously, if a cache zone is defined in global scope, it was applied instead of the default global zone even when not explicitly defined in host blocks. This has been fixed to skip cache zone definitions (with blocks) while checking which cache zone to use (instead relying on cache zone references).
+
 ## Ferron 3.0.0-rc.11
 
 **Released in November 8, 2026**

@@ -347,6 +347,9 @@ fn parse_zone_name(configuration: &LayeredConfiguration) -> Option<CacheZoneId> 
     for block in cache_blocks(configuration) {
         if let Some(entries) = block.directives.get("zone") {
             if let Some(entry) = entries.first() {
+                if entry.children.is_some() {
+                    continue; // This is a global cache zone definition...
+                }
                 if let Some(value) = entry.args.first().and_then(|v| v.as_str()) {
                     return Some(CacheZoneId::Named(value.to_string()));
                 }
