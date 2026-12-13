@@ -99,47 +99,27 @@ impl EarlyHintsConfig {
     }
 }
 
-/// Parsed configuration for the http-response module.
-pub struct ResponseConfig {
-    pub abort: AbortConfig,
-    pub ip_access: IpAccessConfig,
-    pub status_rules: Vec<StatusRule>,
-    pub early_hints: EarlyHintsConfig,
+/// Parse status rules without a request context (interpolated values
+/// resolve against an empty context). Used by tests; the stage parses
+/// status rules with the request context instead.
+#[cfg(test)]
+pub(crate) fn status_rules_from_config(
+    config: &LayeredConfiguration,
+    engine: &ResponseEngine,
+) -> Vec<StatusRule> {
+    parse_status_rules(config, None, engine)
 }
 
-impl ResponseConfig {
-    /// Parse all http-response directives from the layered configuration.
-    pub fn from_config(config: &LayeredConfiguration, engine: &ResponseEngine) -> Self {
-        let abort = parse_abort_config(config);
-        let ip_access = parse_ip_access_config(config);
-        let status_rules = parse_status_rules(config, None, engine);
-        let early_hints = parse_early_hints_config(config);
-
-        Self {
-            abort,
-            ip_access,
-            status_rules,
-            early_hints,
-        }
-    }
-
-    pub fn from_http_context(ctx: &HttpContext, engine: &ResponseEngine) -> Self {
-        let config = &ctx.configuration;
-        let abort = parse_abort_config(config);
-        let ip_access = parse_ip_access_config(config);
-        let status_rules = parse_status_rules(config, Some(ctx), engine);
-        let early_hints = parse_early_hints_config(config);
-
-        Self {
-            abort,
-            ip_access,
-            status_rules,
-            early_hints,
-        }
-    }
+/// Parse status rules with interpolated values resolved against the
+/// request context.
+pub(crate) fn status_rules_from_http_context(
+    ctx: &HttpContext,
+    engine: &ResponseEngine,
+) -> Vec<StatusRule> {
+    parse_status_rules(&ctx.configuration, Some(ctx), engine)
 }
 
-fn parse_abort_config(config: &LayeredConfiguration) -> AbortConfig {
+pub(crate) fn parse_abort_config(config: &LayeredConfiguration) -> AbortConfig {
     let abort_directive = config.get_entries("abort", true);
     for entry in &abort_directive {
         if entry.get_flag() {
@@ -163,7 +143,7 @@ fn parse_ip_from_value(value: &ServerConfigurationValue) -> Option<IpCidr> {
     None
 }
 
-fn parse_ip_access_config(config: &LayeredConfiguration) -> IpAccessConfig {
+pub(crate) fn parse_ip_access_config(config: &LayeredConfiguration) -> IpAccessConfig {
     let mut ip_access = IpAccessConfig::new();
 
     // Parse `block` directives, which can can have multiple values on a single directive
@@ -283,7 +263,7 @@ fn parse_status_rules(
     rules
 }
 
-fn parse_early_hints_config(config: &LayeredConfiguration) -> EarlyHintsConfig {
+pub(crate) fn parse_early_hints_config(config: &LayeredConfiguration) -> EarlyHintsConfig {
     let mut links = Vec::new();
     let early_hints_entries = config.get_entries("early_hints", true);
 
