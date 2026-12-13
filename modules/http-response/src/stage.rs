@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use crate::config::{ResponseConfig, StatusRule};
+use crate::config::{AbortConfig, IpAccessConfig, StatusRule};
 use bytes::Bytes;
 use dashmap::DashMap;
 use ferron_core::pipeline::{PipelineError, Stage};
@@ -54,9 +54,12 @@ impl HttpResponseStage {
         Self { engine }
     }
 
-    fn evaluate_abort(&self, ctx: &mut HttpContext) -> Result<bool, PipelineError> {
-        let config = ResponseConfig::from_config(&ctx.configuration, &self.engine);
-        if config.abort.abort {
+    fn evaluate_abort(
+        &self,
+        ctx: &mut HttpContext,
+        config: &AbortConfig,
+    ) -> Result<bool, PipelineError> {
+        if config.abort {
             ctx.res = Some(HttpResponse::Abort);
             ctx.events.emit(Event::Metric(MetricEvent {
                 name: "ferron.response.aborted",
@@ -80,12 +83,15 @@ impl HttpResponseStage {
         Ok(true)
     }
 
-    fn evaluate_ip_access(&self, ctx: &mut HttpContext) -> Result<bool, PipelineError> {
-        let config = ResponseConfig::from_config(&ctx.configuration, &self.engine);
+    fn evaluate_ip_access(
+        &self,
+        ctx: &mut HttpContext,
+        ip_access: &IpAccessConfig,
+    ) -> Result<bool, PipelineError> {
         let Some(remote) = ctx.remote_address else {
             return Ok(true);
         };
-        if config.ip_access.is_blocked(remote.ip()) {
+        if ip_access.is_blocked(remote.ip()) {
             ctx.res = Some(HttpResponse::BuiltinError(403, None));
             ctx.events.emit(Event::Metric(MetricEvent {
                 name: "ferron.response.ip_blocked",
@@ -114,8 +120,8 @@ impl HttpResponseStage {
     }
 
     fn evaluate_status_rules(&self, ctx: &mut HttpContext) -> Result<bool, PipelineError> {
-        let config = ResponseConfig::from_http_context(ctx, &self.engine);
-        if config.status_rules.is_empty() {
+        let status_rules = crate::config::status_rules_from_http_context(ctx, &self.engine);
+        if status_rules.is_empty() {
             return Ok(true);
         }
 
@@ -128,7 +134,7 @@ impl HttpResponseStage {
                 .unwrap_or_default(),
         };
 
-        for (rule_index, rule) in config.status_rules.iter().enumerate() {
+        for (rule_index, rule) in status_rules.iter().enumerate() {
             let Some(path_match) = Self::rule_matches(rule, &request_path) else {
                 continue;
             };
@@ -329,11 +335,15 @@ impl Stage<HttpContext> for HttpResponseStage {
 
     #[inline]
     async fn run(&self, ctx: &mut HttpContext) -> Result<bool, PipelineError> {
-        if !self.evaluate_abort(ctx)? {
+        // Parse each sub-configuration once in this stage, instead of every
+        // evaluator re-parsing all of them to read its own part.
+        let abort = crate::config::parse_abort_config(&ctx.configuration);
+        if !self.evaluate_abort(ctx, &abort)? {
             return Ok(false);
         }
 
-        if !self.evaluate_ip_access(ctx)? {
+        let ip_access = crate::config::parse_ip_access_config(&ctx.configuration);
+        if !self.evaluate_ip_access(ctx, &ip_access)? {
             return Ok(false);
         }
 
@@ -350,13 +360,11 @@ impl Stage<HttpContext> for HttpResponseStage {
 /// This stage evaluates the `early_hints` directive and sends a 103 Early Hints
 /// response with the configured `Link` headers before the final response is ready.
 /// The stage never short-circuits the pipelin it always returns `Ok(true)`.
-pub struct EarlyHintsStage {
-    engine: Arc<ResponseEngine>,
-}
+pub struct EarlyHintsStage;
 
 impl EarlyHintsStage {
-    pub fn new(engine: Arc<ResponseEngine>) -> Self {
-        Self { engine }
+    pub fn new() -> Self {
+        Self
     }
 }
 
@@ -382,13 +390,13 @@ impl Stage<HttpContext> for EarlyHintsStage {
     }
 
     async fn run(&self, ctx: &mut HttpContext) -> Result<bool, PipelineError> {
-        let config = crate::config::ResponseConfig::from_config(&ctx.configuration, &self.engine);
-        if config.early_hints.links.is_empty() {
+        let early_hints = crate::config::parse_early_hints_config(&ctx.configuration);
+        if early_hints.links.is_empty() {
             return Ok(true);
         }
 
         let mut headers = HeaderMap::new();
-        for link in &config.early_hints.links {
+        for link in &early_hints.links {
             if let Ok(value) = HeaderValue::from_str(link) {
                 headers.append(http::header::LINK, value);
             }
@@ -795,9 +803,12 @@ mod tests {
             }],
         );
 
-        let config = ResponseConfig::from_config(&make_config_with_layer(directives), &engine);
-        assert_eq!(config.status_rules.len(), 1);
-        assert_eq!(config.status_rules[0].name.as_deref(), Some("gone"));
+        let rules = crate::config::status_rules_from_config(
+            &make_config_with_layer(directives),
+            &engine,
+        );
+        assert_eq!(rules.len(), 1);
+        assert_eq!(rules[0].name.as_deref(), Some("gone"));
     }
 
     #[test]
@@ -841,4 +852,5 @@ mod tests {
         };
         assert_eq!(HttpResponseStage::rule_id(&rule, 2), "status-403-rule-3");
     }
+
 }

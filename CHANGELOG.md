@@ -38,6 +38,10 @@
 
 - **Forwarded auth `Content-*` header fix**: when the original requests specifies a content header (for example, `Content-Length`), it got passed through to the authentication backend, interfering with the request. This has been fix to strip away `Content-*` headers by default. ([GitHub issue](https://github.com/ferronweb/ferron/issues/1029))
 
+#### HTTP response
+
+- **HTTP response parsing optimization**: each evaluator now parses only its own sub-configuration instead of re-parsing all response directives (including the CIDR block/allow lists) for every evaluator on every request.
+
 ## Ferron 3.0.0-rc.11
 
 **Released in November 8, 2026**
