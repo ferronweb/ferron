@@ -1,5 +1,5 @@
-use std::path::PathBuf;
 use std::str::FromStr;
+use std::{collections::HashSet, path::PathBuf};
 
 use clap::{crate_name, crate_version, Arg, ArgAction, ArgMatches, Command};
 
@@ -281,10 +281,11 @@ fn main() {
         }
     };
 
+    let mut paths_dups = HashSet::new();
     let mut paths = Vec::new();
 
     for assets_pathbuf in assets_pathbufs {
-        paths.extend(match get_paths(&assets_pathbuf) {
+        let new_paths = match get_paths(&assets_pathbuf) {
             Ok(paths) => paths,
             Err(err) => {
                 eprintln!(
@@ -294,7 +295,13 @@ fn main() {
                 );
                 std::process::exit(1);
             }
-        });
+        };
+        // Dedup paths, so to save resources that would be spent on unnecessary operations
+        paths.extend(
+            new_paths
+                .into_iter()
+                .filter(|path| paths_dups.insert(path.clone())),
+        );
     }
 
     let thread_pool = match rayon::ThreadPoolBuilder::new()
