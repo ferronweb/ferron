@@ -187,7 +187,7 @@ pub fn build_ticketer(config: &ServerConfigurationBlock) -> Option<Arc<dyn Produ
         }
     }
 
-    match load_ticket_keys(&rot_config.file) {
+    match load_ticket_keys(&rot_config.file, rot_config.max_keys) {
         Ok(raw_keys) => {
             ferron_core::log_info!(
                 "Loaded {} ticket keys from {}{}",
@@ -211,6 +211,7 @@ pub fn build_ticketer(config: &ServerConfigurationBlock) -> Option<Arc<dyn Produ
                     .auto_rotate
                     .then_some(rot_config.rotation_interval),
                 rot_config.file.clone(),
+                rot_config.max_keys,
             ) {
                 Ok(rotator) => {
                     if rot_config.auto_rotate {

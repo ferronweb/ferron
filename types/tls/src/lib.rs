@@ -32,7 +32,7 @@ pub mod directives;
 #[cfg(feature = "observability")]
 pub mod observability;
 /// TLS session ticket key management.
-pub mod tickets;
+pub(crate) mod tickets;
 
 /// TLS connection parameters extracted after a successful handshake.
 ///

@@ -4,6 +4,12 @@
 
 **Not yet released**
 
+### Breaking changes
+
+#### TLS
+
+- **`ferron_tls` API change**: the `ferron_tls::tickets` API consisting of internal helper functions of session ticket logic is no longer public. TLS-related Ferron modules would use `ferron_tls::builder::build_ticketer` instead.
+
 ### Added
 
 #### Reverse proxy
@@ -42,6 +48,10 @@
 
 - **Cache zone selection fix**: previously, if a cache zone is defined in global scope, it was applied instead of the default global zone even when not explicitly defined in host blocks. This has been fixed to skip cache zone definitions (with blocks) while checking which cache zone to use (instead relying on cache zone references).
 - **Cache varied by conditionals fix**: previously, conditional-based cache settings might not have worked correctly, as they would be themselves cached per-host.
+
+#### TLS
+
+- **TLS session key `max_keys` setting fix**: previously, the `max_keys` setting for TLS sesssion ticket keys would not be effective, as the server would have `max_keys` effectively set to 3.
 
 ## Ferron 3.0.0-rc.11
 
