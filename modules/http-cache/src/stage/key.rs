@@ -12,7 +12,9 @@ pub(super) const PRIVATE_COOKIE_NAMES: &[&str] =
 /// Maximum number of cookie components admitted into a private cache key.
 const MAX_PRIVATE_KEY_COOKIE_COMPONENTS: usize = 8;
 
-/// Maximum length of a cookie value admitted into a private cache key.
+/// Maximum cookie value length embedded verbatim in a private cache key.
+/// Longer values are hashed in full instead of truncated, so distinct
+/// long values do not collide on a shared prefix.
 const MAX_PRIVATE_KEY_COOKIE_VALUE_LEN: usize = 256;
 
 pub(super) fn build_base_key(
@@ -84,7 +86,7 @@ pub(super) fn build_private_cache_key(
         if is_private_cookie_name(name) && value.len() >= 16 {
             matched_private_cookie = true;
             let value = crate::store::normalize_key_value(value);
-            components.push(format!("cookie:{name}={}", truncate_cookie_value(&value)));
+            components.push(format!("cookie:{name}={}", cookie_value_for_key(&value)));
         }
     }
 
@@ -100,7 +102,7 @@ pub(super) fn build_private_cache_key(
                 || crate::lscache::is_default_vary_cookie_name(name)
             {
                 let value = crate::store::normalize_key_value(value);
-                components.push(format!("cookie:{name}={}", truncate_cookie_value(&value)));
+                components.push(format!("cookie:{name}={}", cookie_value_for_key(&value)));
             }
         }
     }
@@ -114,11 +116,11 @@ pub(super) fn build_private_cache_key(
     Some(components.join("\0"))
 }
 
-fn truncate_cookie_value(value: &str) -> &str {
+fn cookie_value_for_key(value: &str) -> String {
     if value.len() <= MAX_PRIVATE_KEY_COOKIE_VALUE_LEN {
-        value
+        value.to_string()
     } else {
-        &value[..value.floor_char_boundary(MAX_PRIVATE_KEY_COOKIE_VALUE_LEN)]
+        format!("h{:016x}", xxh3_64(value.as_bytes()))
     }
 }
 
