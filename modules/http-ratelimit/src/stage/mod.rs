@@ -777,7 +777,7 @@ impl RateLimitEngine {
     }
 
     fn make_response(status: u16, retry_after_secs: f64) -> HttpResponse {
-        let retry_after_value = retry_after_secs.ceil().max(1.0) as u64;
+        let retry_after_value = retry_after_secs.ceil().max(1.0).clamp(1.0, 3600.0) as u64;
 
         let mut headers = HeaderMap::new();
         // The value is digits only, so parsing cannot fail in practice;
