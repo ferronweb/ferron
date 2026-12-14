@@ -116,11 +116,8 @@ impl SendRequestWrapper {
             Some(i) => match i.poll_ready(cx) {
                 Poll::Ready(Ok(_)) => {
                     if let Some(dl) = deadline {
-                        if self.last_used.elapsed()
-                            > dl - std::time::Instant::now() + self.last_used.elapsed()
-                        {
-                            // Hmm... This shoudldn't happen since timeout check is in
-                            // Poll::Pending...
+                        if std::time::Instant::now() >= dl {
+                            return Poll::Ready(false);
                         }
                     }
                     Poll::Ready(true)
