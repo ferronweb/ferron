@@ -118,7 +118,7 @@ impl TcpListenerHandle {
                             );
                             emit_connection_error_metric(&global_observability, "tcp", "accept");
                             #[cfg(unix)]
-                            if err.raw_os_error() == Some(24) {
+                            {
                                 zincio::time::sleep(handle_exhaustion_backoff).await;
                                 handle_exhaustion_backoff =
                                     handle_exhaustion_backoff.saturating_mul(2);
