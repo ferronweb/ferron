@@ -70,13 +70,6 @@ pub trait ConfigurationWatcher: Send + Sync {
     ///
     /// Returns an error if watching fails (e.g., file deleted, permission denied).
     async fn watch(&mut self) -> Result<(), Box<dyn std::error::Error>>;
-
-    /// A trait method currently unused by Ferron. Don't implement it for now.
-    #[doc(hidden)]
-    #[deprecated = "unused trait method during the early development of Ferron 3"]
-    fn check_drift(&self, _metadata: &ConfigurationMetadata) -> bool {
-        false
-    }
 }
 
 /// Metadata about a loaded configuration source.

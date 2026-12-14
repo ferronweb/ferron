@@ -6,6 +6,10 @@
 
 ### Breaking changes
 
+#### HTTP server core
+
+- **`ConfigurationWatcher` trait API change**: the `ConfigurationWatcher` API no longer supports the `check_drift` trait function that was unused during early development of Ferron 3. Please remove the implementation of `check_drift` function (Ferron already performs configuration drift checks using another interface).
+
 #### TLS
 
 - **`ferron_tls` API change**: the `ferron_tls::tickets` API consisting of internal helper functions of session ticket logic is no longer public. TLS-related Ferron modules would use `ferron_tls::builder::build_ticketer` instead.
