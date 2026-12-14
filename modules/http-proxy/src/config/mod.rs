@@ -193,7 +193,7 @@ fn parse_proxy_block(
                                                     // nominal 1ns, with ~20-50ns actual), so
                                                     // the value would be at least 0, inclusive.
                                                     if val >= 0.0 {
-                                                        ewma_params.decay_half_life_secs = val;
+                                                        ewma_params.default_ewma = val;
                                                     }
                                                 }
                                             }
