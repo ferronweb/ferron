@@ -366,8 +366,14 @@ impl ServerConfigurationValue {
     #[inline]
     pub fn as_duration(&self) -> Option<Duration> {
         match self {
-            ServerConfigurationValue::Number(n, _) => Some(Duration::from_secs(*n as u64)),
-            ServerConfigurationValue::Float(f, _) => Some(Duration::from_secs_f64(*f)),
+            ServerConfigurationValue::Number(n, _) if *n >= 0 => {
+                Some(Duration::from_secs(*n as u64))
+            }
+            ServerConfigurationValue::Float(f, _)
+                if *f >= 0.0 && *f <= (u64::MAX as f64) / 2.0 =>
+            {
+                Some(Duration::from_secs_f64(*f))
+            }
             ServerConfigurationValue::String(s, _) => parse_duration(s).ok(),
             _ => None,
         }
@@ -481,5 +487,46 @@ impl Variables for HashMap<String, String> {
     #[inline]
     fn resolve(&self, name: &str) -> Option<String> {
         self.get(name).cloned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn as_duration_rejects_negative_and_non_finite_numbers() {
+        assert_eq!(
+            ServerConfigurationValue::Number(-1, None).as_duration(),
+            None
+        );
+        assert_eq!(
+            ServerConfigurationValue::Float(-1.0, None).as_duration(),
+            None
+        );
+        assert_eq!(
+            ServerConfigurationValue::Float(f64::NAN, None).as_duration(),
+            None
+        );
+        assert_eq!(
+            ServerConfigurationValue::Float(f64::INFINITY, None).as_duration(),
+            None
+        );
+        assert_eq!(
+            ServerConfigurationValue::Float(1e30, None).as_duration(),
+            None
+        );
+    }
+
+    #[test]
+    fn as_duration_accepts_valid_numbers() {
+        assert_eq!(
+            ServerConfigurationValue::Number(12, None).as_duration(),
+            Some(Duration::from_secs(12))
+        );
+        assert_eq!(
+            ServerConfigurationValue::Float(1.5, None).as_duration(),
+            Some(Duration::from_secs_f64(1.5))
+        );
     }
 }
