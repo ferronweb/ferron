@@ -109,6 +109,7 @@ pub(crate) fn build_http2_options(connection_options: &HttpConnectionOptions) ->
     if let Some(max_header_list_size) = connection_options.h2.max_header_list_size {
         options = options.max_header_list_size(max_header_list_size);
     }
+    options = options.idle_timeout(connection_options.h2.idle_timeout);
     options = options.enable_connect_protocol(connection_options.h2.enable_connect_protocol);
     options
 }
