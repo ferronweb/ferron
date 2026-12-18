@@ -64,6 +64,7 @@
 #### CLI utilities
 
 - **`ferron-fmt` float-like string formatting fix**: previously, `ferron-fmt` might have unquoted some strings like `"3.14"` into floating-point numbers, leading to incorrect quoting behavior when used with non-numeric values.
+- **`ferron-fmt` whole float number formatting fix**: previously, `ferron-fmt` formatted whole float numbers (like `1.0`) into integers (like `1`), which could cause problems with some Ferron configurations.
 
 ## Ferron 3.0.0-rc.11
 

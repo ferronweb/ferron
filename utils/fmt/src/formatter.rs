@@ -499,7 +499,7 @@ impl<'a> Formatter<'a> {
                 output.push_str(&i.to_string());
             }
             Value::Float(f, _) => {
-                output.push_str(&f.to_string());
+                output.push_str(zmij::Buffer::new().format_finite(*f));
             }
             Value::Boolean(b, _) => {
                 output.push_str(if *b { "true" } else { "false" });
@@ -580,7 +580,7 @@ impl<'a> Formatter<'a> {
                 output.push_str(&i.to_string());
             }
             Operand::Float(f, _) => {
-                output.push_str(&f.to_string());
+                output.push_str(zmij::Buffer::new().format_finite(*f));
             }
         }
     }
