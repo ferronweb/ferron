@@ -122,7 +122,7 @@ pub async fn establish_connection(
 pub struct FcgiClient {
     /// Connection pool
     pool: Arc<connpool::Pool<String, SendRequest<ProxyBody>>>,
-    /// Global connection limit
+    /// Global connection limit (used to detect changes)
     global_limit: usize,
     /// Per-upstream local limits
     local_limits: Arc<RwLock<HashMap<String, usize>>>,
@@ -177,6 +177,11 @@ impl FcgiClient {
 
     /// Update global connection limit.
     pub fn update_global_limit(&mut self, new_limit: usize) {
+        if new_limit != self.global_limit {
+            // Have to replace the entire pool, since `connpool` pools
+            // can't have their global limits updated...
+            self.pool = Arc::new(connpool::Pool::new(new_limit));
+        }
         self.global_limit = new_limit;
     }
 

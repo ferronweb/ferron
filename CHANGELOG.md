@@ -57,6 +57,10 @@
 
 - **TLS session key `max_keys` setting fix**: previously, the `max_keys` setting for TLS sesssion ticket keys would not be effective, as the server would have `max_keys` effectively set to 3.
 
+#### Gateway interfaces
+
+- **FastCGI global limit update fix**: previously, updating the FastCGI global connection limit (including the first run, the limit is specified by `fcgi_concurrent_conns`) would not take effect until a new request was made
+
 ## Ferron 3.0.0-rc.11
 
 **Released in November 8, 2026**
