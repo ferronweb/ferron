@@ -148,7 +148,7 @@ reqwest = { version = "0.13.2", default-features = false, features = [
     "rustls-no-provider",
     "cookies",
 ] }
-rsa = "0.9.10" # Warning: RUSTSEC-2023-0071
+rsa = "0.10.0" # Warning: RUSTSEC-2023-0071
 rustls = { version = "0.23.37", default-features = false, features = [
     "std",
     "ring",
