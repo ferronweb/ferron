@@ -57,7 +57,7 @@ fn would_parse_as_number(s: &str) -> bool {
         let Some(index) = s[1..].chars().position(|c| !c.is_ascii_digit()) else {
             return true;
         };
-        index + 1
+        index + 2
     };
 
     // Check if IP address

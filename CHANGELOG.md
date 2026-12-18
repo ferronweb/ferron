@@ -61,6 +61,10 @@
 
 - **FastCGI global limit update fix**: previously, updating the FastCGI global connection limit (including the first run, the limit is specified by `fcgi_concurrent_conns`) would not take effect until a new request was made
 
+#### CLI utilities
+
+- **`ferron-fmt` float-like string formatting fix**: previously, `ferron-fmt` might have unquoted some strings like `"3.14"` into floating-point numbers, leading to incorrect quoting behavior when used with non-numeric values.
+
 ## Ferron 3.0.0-rc.11
 
 **Released in November 8, 2026**
