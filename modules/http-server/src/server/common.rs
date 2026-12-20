@@ -436,6 +436,13 @@ pub struct Http2Settings {
     pub max_concurrent_streams: Option<u32>,
     pub max_header_list_size: Option<u32>,
     pub enable_connect_protocol: bool,
+    /// Close an idle HTTP/2 connection after this long with no frame from
+    /// the peer (RFC 9113 Section 10.5). `Some` is the configured timeout,
+    /// `None` disables the idle timeout. Ferron defaults this to 75 seconds
+    /// when the directive is unset, so idle connections behind a CDN cannot
+    /// pile up without bound; set `h2_idle_timeout false` to restore the
+    /// previous never-close behavior.
+    pub idle_timeout: Option<std::time::Duration>,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
