@@ -569,14 +569,14 @@ async fn request_handler_inner(
         .as_ref()
         .and_then(|g| get_http_nested_boolean(g, "url_sanitize"))
         .unwrap_or(true);
+    let reject_backslash = global_config
+        .as_ref()
+        .and_then(|g| get_http_nested_boolean(g, "url_reject_backslash"))
+        .unwrap_or(true);
     let (routing_str, _original_str) = if is_connect {
         ("/".into(), "".into())
     } else {
         // Reject backslashes in URL (unless disabled by configuration)
-        let reject_backslash = global_config
-            .as_ref()
-            .and_then(|g| get_http_nested_boolean(g, "url_reject_backslash"))
-            .unwrap_or(true);
         if let Err(e) = check_backslash_in_path(request.uri().path(), reject_backslash) {
             emit_error_with_trace(
                 &events,
@@ -853,12 +853,9 @@ async fn request_handler_inner(
     let request = ctx.req.take().expect("invalid HTTP context state");
     let request_uri = request.uri().clone();
     let (request_parts, body) = request.into_parts();
-    let cloned_request = resolution.has_error_config.then(|| {
-        http::Request::from_parts(
-            request_parts.clone(),
-            Empty::<Bytes>::new().map_err(|e| match e {}).boxed_unsync(),
-        )
-    });
+    let saved_request_parts = (resolution.has_error_config
+        || resolution.has_accel_redirect_targets)
+        .then(|| request_parts.clone());
     let request = http::Request::from_parts(request_parts, body);
 
     let admin_email = resolution
@@ -868,6 +865,18 @@ async fn request_handler_inner(
     let resolution_configuration2 = resolution.configuration.clone();
     ctx.req = Some(request);
     ctx.original_uri = Some(request_uri);
+    ctx.has_accel_redirect_targets = resolution.has_accel_redirect_targets;
+
+    let accel_redirect_ctx =
+        resolution
+            .has_accel_redirect_targets
+            .then_some(AccelRedirectContext {
+                config_resolver,
+                scopes: &resolution.accel_redirect_scopes,
+                saved_request_parts: saved_request_parts.as_ref(),
+                url_sanitize_enabled,
+                reject_backslash,
+            });
 
     execute_pipeline_stages(
         &mut ctx,
@@ -879,6 +888,7 @@ async fn request_handler_inner(
         request_span_key.as_deref(),
         timeout_duration,
         resolved_control_plane_metadata.clone(),
+        accel_redirect_ctx,
     )
     .await;
 
@@ -891,7 +901,12 @@ async fn request_handler_inner(
         if status >= 400 {
             ctx.previous_error = Some(status);
             if ctx.req.is_none() {
-                ctx.req = cloned_request;
+                ctx.req = saved_request_parts.map(|parts| {
+                    http::Request::from_parts(
+                        parts,
+                        Empty::<Bytes>::new().map_err(|e| match e {}).boxed_unsync(),
+                    )
+                });
             }
             // Rebuild the resolver request from the current request in context
             if let Some(req) = ctx.req.take() {
@@ -928,6 +943,7 @@ async fn request_handler_inner(
                             request_span_key.as_deref(),
                             timeout_duration,
                             resolved_control_plane_metadata.clone(),
+                            None,
                         )
                         .await;
                     }

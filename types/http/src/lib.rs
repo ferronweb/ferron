@@ -35,7 +35,7 @@ use ferron_observability::CompositeEventSink;
 use http::{HeaderMap, Request, Response, Uri};
 use http_body_util::combinators::UnsyncBoxBody;
 use rustc_hash::FxHashMap;
-use typemap_rev::{TypeMap, TypeMapKey};
+pub use typemap_rev::{TypeMap, TypeMapKey};
 
 use crate::file_descriptor::ReusedFile;
 
