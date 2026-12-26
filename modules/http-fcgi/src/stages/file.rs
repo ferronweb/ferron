@@ -2,6 +2,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use ferron_core::pipeline::{PipelineError, Stage};
+use ferron_http::accel_redirect::{extract_accel_redirect, AccelRedirectAction};
 use ferron_http::access_log::{custom_access_log_fields, CustomAccessLogField};
 use ferron_http::span::HttpContextSpanExt;
 use ferron_http::{HttpFileContext, HttpResponse};
@@ -15,7 +16,7 @@ use tokio::io::AsyncReadExt;
 
 use crate::client::{ClientError, FcgiClient};
 use crate::config::FcgiConfiguration;
-use crate::util::{SendWrapBody, TrackedBody};
+use crate::util::{drain_accel_redirect_body, SendWrapBody, TrackedBody};
 
 pub struct FcgiFileStage {
     client: Arc<FcgiClient>,
@@ -291,14 +292,57 @@ impl FcgiFileStage {
         }
 
         let (parts, body) = response.into_parts();
-        let response = Response::from_parts(
-            parts,
-            TrackedBody::new(SendWrapBody::new(body), conn_item).boxed_unsync(),
-        );
+        let status_code = parts.status.as_u16();
+        if let Some(action) = extract_accel_redirect(
+            &parts.headers,
+            &config.x_accel_redirect,
+            ctx.http.has_accel_redirect_targets,
+        ) {
+            drain_accel_redirect_body(body, conn_item, config.keepalive);
+            match action {
+                AccelRedirectAction::Redirect {
+                    target,
+                    preserved_headers,
+                    allowed_prefixes,
+                } => {
+                    ctx.http.res = Some(HttpResponse::InternalRedirect {
+                        target,
+                        preserved_headers,
+                        allowed_prefixes,
+                    });
+                }
+                AccelRedirectAction::Forbidden { target } => {
+                    let message = if target.is_empty() {
+                        "FastCGI backend sent an invalid or empty X-Accel-Redirect header"
+                            .to_string()
+                    } else {
+                        format!("FastCGI backend sent an invalid X-Accel-Redirect header: {target}")
+                    };
+                    ctx.http.events.emit(Event::Log(LogEvent {
+                        level: ferron_observability::LogLevel::Error,
+                        message,
+                        summary: "Invalid FastCGI X-Accel-Redirect header".into(),
+                        target: "ferron-http-fcgi",
+                        attributes: vec![(
+                            "error.type",
+                            LogAttributeValue::StaticStr("accel_redirect_error"),
+                        )],
+                        trace_context: ferron_http::trace_context::current_event_trace_context(
+                            &ctx.http,
+                        ),
+                    }));
+                    ctx.http.res = Some(HttpResponse::BuiltinError(502, None));
+                }
+            }
+        } else {
+            let response = Response::from_parts(
+                parts,
+                TrackedBody::new(SendWrapBody::new(body), conn_item).boxed_unsync(),
+            );
 
-        // FastCGI response
-        let status_code = response.status().as_u16();
-        ctx.http.res = Some(HttpResponse::Custom(response));
+            // FastCGI response
+            ctx.http.res = Some(HttpResponse::Custom(response));
+        }
 
         let upstream_duration = request_start.elapsed().as_secs_f64();
         ctx.http.events.emit(Event::Metric(MetricEvent {

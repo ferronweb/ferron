@@ -195,3 +195,46 @@ where
         self.project().inner.poll_frame(cx)
     }
 }
+
+const MAX_ACCEL_REDIRECT_DRAIN_BYTES: usize = 64 * 1024;
+
+/// Drain an `X-Accel-Redirect` response body before returning a keepalive
+/// FastCGI connection to `connpool`.
+///
+/// Drops the pooled connection handle if draining encounters an error or
+/// exceeds `64 KiB` so a dirty stream is never reused.
+pub fn drain_accel_redirect_body<B>(body: B, mut conn_item: ConnpoolItem, keepalive: bool)
+where
+    B: http_body::Body<Data = bytes::Bytes> + 'static,
+{
+    if !keepalive {
+        drop(body);
+        drop(conn_item);
+        return;
+    }
+
+    zincio::spawn(async move {
+        let mut body = SendWrapBody::new(body);
+        let mut drained = 0usize;
+        let clean_eof = loop {
+            match http_body_util::BodyExt::frame(&mut body).await {
+                None => break true,
+                Some(Ok(frame)) => {
+                    if let Some(data) = frame.data_ref() {
+                        drained = drained.saturating_add(data.len());
+                        if drained > MAX_ACCEL_REDIRECT_DRAIN_BYTES {
+                            break false;
+                        }
+                    }
+                }
+                Some(Err(_)) => break false,
+            }
+        };
+
+        if !clean_eof {
+            conn_item.inner_mut().take();
+        }
+        drop(body);
+        drop(conn_item);
+    });
+}

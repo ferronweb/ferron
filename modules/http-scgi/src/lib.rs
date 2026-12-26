@@ -54,6 +54,17 @@ impl ferron_core::loader::ModuleLoader for ScgiModuleLoader {
                     subblock_link: None,
                 },
                 DirectiveSubblock::custom("http_scgi"),
+            )
+            .register(
+                Directive {
+                    name: "x_accel_redirect",
+                    usage: "x_accel_redirect [bool] | x_accel_redirect <prefix|@name>...",
+                    description: "This directive controls whether and which targets X-Accel-Redirect headers from the SCGI backend may redirect to.",
+                    applicable_protocols: Some(&["http"]),
+                    global_only: false,
+                    subblock_link: None,
+                },
+                DirectiveSubblock::custom("http_scgi"),
             );
     }
 

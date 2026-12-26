@@ -3,6 +3,7 @@ use std::sync::LazyLock;
 use std::time::Instant;
 
 use ferron_core::pipeline::{PipelineError, Stage};
+use ferron_http::accel_redirect::{extract_accel_redirect, AccelRedirectAction};
 use ferron_http::access_log::{custom_access_log_fields, CustomAccessLogField};
 use ferron_http::span::HttpContextSpanExt;
 use ferron_http::{HttpFileContext, HttpResponse};
@@ -403,7 +404,53 @@ impl Stage<HttpFileContext> for CgiStage {
 
         // CGI response
         let status_code = response.status().as_u16();
-        ctx.http.res = Some(HttpResponse::Custom(response));
+        if let Some(action) = extract_accel_redirect(
+            response.headers(),
+            &config.x_accel_redirect,
+            ctx.http.has_accel_redirect_targets,
+        ) {
+            drop(response);
+            match action {
+                AccelRedirectAction::Redirect {
+                    target,
+                    preserved_headers,
+                    allowed_prefixes,
+                } => {
+                    ctx.http.res = Some(HttpResponse::InternalRedirect {
+                        target,
+                        preserved_headers,
+                        allowed_prefixes,
+                    });
+                }
+                AccelRedirectAction::Forbidden { target } => {
+                    let message = if target.is_empty() {
+                        "CGI script returned an invalid or empty X-Accel-Redirect header"
+                            .to_string()
+                    } else {
+                        format!("CGI script returned a forbidden X-Accel-Redirect target: {target}")
+                    };
+                    ctx.http.events.emit(Event::Log(LogEvent {
+                        level: ferron_observability::LogLevel::Error,
+                        message: message.clone(),
+                        summary: "Invalid X-Accel-Redirect from CGI".into(),
+                        target: "ferron-http-cgi",
+                        attributes: vec![
+                            (
+                                "error.type",
+                                LogAttributeValue::StaticStr("accel_redirect_error"),
+                            ),
+                            ("error.message", LogAttributeValue::String(message)),
+                        ],
+                        trace_context: ferron_http::trace_context::current_event_trace_context(
+                            &ctx.http,
+                        ),
+                    }));
+                    ctx.http.res = Some(HttpResponse::BuiltinError(502, None));
+                }
+            }
+        } else {
+            ctx.http.res = Some(HttpResponse::Custom(response));
+        }
 
         ctx.http.events.emit(Event::Metric(MetricEvent {
             name: "ferron.cgi.process.duration",
