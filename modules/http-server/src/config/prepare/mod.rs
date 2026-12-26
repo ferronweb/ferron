@@ -69,6 +69,7 @@ pub struct PreparedHostConfigurationBlock {
     pub directives: Arc<FxHashMap<String, Vec<ServerConfigurationDirectiveEntry>>>,
     pub matches: Vec<PreparedHostConfigurationMatch>,
     pub error_config: Vec<PreparedHostConfigurationErrorConfig>,
+    pub accel_redirects: Vec<PreparedHostConfigurationAccelRedirect>,
 }
 
 impl TryFrom<ServerConfigurationBlock> for PreparedHostConfigurationBlock {
@@ -96,6 +97,12 @@ pub enum PreparedHostConfigurationMatcher {
 #[derive(Debug, Clone)]
 pub struct PreparedHostConfigurationErrorConfig {
     pub error_code: Option<u16>,
+    pub config: PreparedHostConfigurationBlock,
+}
+
+#[derive(Debug, Clone)]
+pub struct PreparedHostConfigurationAccelRedirect {
+    pub target: String,
     pub config: PreparedHostConfigurationBlock,
 }
 
@@ -130,6 +137,7 @@ pub fn prepare_host_block(
         directives: Arc::new(FxHashMap::default()), // Placeholder, will be set at the end
         matches: Vec::new(),
         error_config: Vec::new(),
+        accel_redirects: Vec::new(),
     };
 
     // Matches (locations)
@@ -168,6 +176,9 @@ pub fn prepare_host_block(
                     matches_config
                         .error_config
                         .extend(matches_one.config.error_config.clone());
+                    matches_config
+                        .accel_redirects
+                        .extend(matches_one.config.accel_redirects.clone());
                     matches_config.directives = Arc::new(new_directives);
                     matches.config = Arc::new(matches_config);
                 } else {
@@ -219,6 +230,9 @@ pub fn prepare_host_block(
                     matches_config
                         .error_config
                         .extend(matches_one.config.error_config.clone());
+                    matches_config
+                        .accel_redirects
+                        .extend(matches_one.config.accel_redirects.clone());
                     matches_config.directives = Arc::new(new_directives);
                     matches.config = Arc::new(matches_config);
                 } else {
@@ -270,6 +284,9 @@ pub fn prepare_host_block(
                     matches_config
                         .error_config
                         .extend(matches_one.config.error_config.clone());
+                    matches_config
+                        .accel_redirects
+                        .extend(matches_one.config.accel_redirects.clone());
                     matches_config.directives = Arc::new(new_directives);
                     matches.config = Arc::new(matches_config);
                 } else {
@@ -315,9 +332,60 @@ pub fn prepare_host_block(
                     .config
                     .error_config
                     .extend(error_config.config.error_config);
+                existing
+                    .config
+                    .accel_redirects
+                    .extend(error_config.config.accel_redirects);
                 existing.config.directives = Arc::new(new_directives);
             } else {
                 block.error_config.push(error_config);
+            }
+        }
+    }
+
+    // Internal X-Accel-Redirect target blocks
+    if let Some(entries) = directives.remove("accel_redirect") {
+        for entry in entries {
+            let Some(ferron_core::config::ServerConfigurationValue::String(target, _)) =
+                entry.args.first()
+            else {
+                return Err(anyhow::anyhow!(
+                    "`accel_redirect` target must be a plain string starting with '/' or '@'"
+                )
+                .into());
+            };
+            ferron_http::accel_redirect::validate_accel_redirect_target(target)
+                .map_err(|msg| anyhow::anyhow!("Invalid `accel_redirect` target: {msg}"))?;
+            let accel_config = PreparedHostConfigurationAccelRedirect {
+                target: target.clone(),
+                config: prepare_host_block(entry.children.ok_or(anyhow::anyhow!(
+                    "`accel_redirect` directive must have a block"
+                ))?)?,
+            };
+            if let Some(existing) = block
+                .accel_redirects
+                .iter_mut()
+                .find(|a| a.target == accel_config.target)
+            {
+                let mut new_directives = (*existing.config.directives).clone();
+                for (k, v) in accel_config.config.directives.iter() {
+                    new_directives
+                        .entry(k.clone())
+                        .or_insert_with(Vec::new)
+                        .extend(v.iter().cloned());
+                }
+                existing.config.matches.extend(accel_config.config.matches);
+                existing
+                    .config
+                    .error_config
+                    .extend(accel_config.config.error_config);
+                existing
+                    .config
+                    .accel_redirects
+                    .extend(accel_config.config.accel_redirects);
+                existing.config.directives = Arc::new(new_directives);
+            } else {
+                block.accel_redirects.push(accel_config);
             }
         }
     }

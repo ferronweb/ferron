@@ -117,9 +117,9 @@ impl ModuleLoader for BasicHttpModuleLoader {
                         }
                     };
                     blocks.push((block_name.clone(), host));
-                    // Check "if", "if_not", "location", "handle_error" subblocks to pass into validator
+                    // Check "if", "if_not", "location", "handle_error", "accel_redirect" subblocks to pass into validator
                     let subblock_names: &'static [&'static str] =
-                        &["if", "if_not", "location", "handle_error"];
+                        &["if", "if_not", "location", "handle_error", "accel_redirect"];
                     for subblock_name in subblock_names {
                         if let Some(subblocks) = host.directives.get(*subblock_name) {
                             for subblock in subblocks {
@@ -138,7 +138,7 @@ impl ModuleLoader for BasicHttpModuleLoader {
         while let Some((block_name, host)) = pending_blocks.pop_front() {
             blocks.push((block_name.clone(), host));
             let subblock_names: &'static [&'static str] =
-                &["if", "if_not", "location", "handle_error"];
+                &["if", "if_not", "location", "handle_error", "accel_redirect"];
             for subblock_name in subblock_names {
                 if let Some(subblocks) = host.directives.get(*subblock_name) {
                     for subblock in subblocks {
@@ -466,6 +466,15 @@ fn register_http_server_conditional_directives(registry: &mut DirectiveRegistry)
         "handle_error",
         "handle_error <codes>... { ... }",
         "This directive defines custom error page handling for specific HTTP status codes.",
+        false,
+        Some(d),
+        d,
+    );
+    reg(
+        registry,
+        "accel_redirect",
+        "accel_redirect <prefix|@name> { ... }",
+        "This directive defines an internal-only target block for X-Accel-Redirect responses from trusted upstreams.",
         false,
         Some(d),
         d,

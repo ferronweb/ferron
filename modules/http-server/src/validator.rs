@@ -419,11 +419,58 @@ impl ferron_core::config::validator::ConfigurationValidator for HttpConfiguratio
                 }
             }
         }
+        if config.has_directive("accel_redirect") {
+            ctx.used_directives.insert("accel_redirect".to_string());
+            if is_global {
+                return Err(ConfigurationValidationError::from(
+                    "`accel_redirect` directive is not allowed in the global block; place it inside a host or location block",
+                )
+                .with_span(first_entry_span(config, "accel_redirect")));
+            }
+            for accel_block in config
+                .directives
+                .get("accel_redirect")
+                .iter()
+                .flat_map(|v| v.iter())
+            {
+                if accel_block.args.len() != 1 {
+                    return Err(ConfigurationValidationError::from(format!(
+                        "Invalid directive 'accel_redirect': expected 1 argument, got {}",
+                        accel_block.args.len()
+                    ))
+                    .with_span(entry_span(accel_block)));
+                }
+                let Some(target) = accel_block.args.first().and_then(|v| match v {
+                    ServerConfigurationValue::String(s, _) => Some(s.as_str()),
+                    _ => None,
+                }) else {
+                    return Err(ConfigurationValidationError::from(
+                        "Invalid directive 'accel_redirect': target must be a plain string starting with '/' or '@'",
+                    )
+                    .with_span(entry_span(accel_block)));
+                };
+                if let Err(msg) =
+                    ferron_http::accel_redirect::validate_accel_redirect_target(target)
+                {
+                    return Err(ConfigurationValidationError::from(format!(
+                        "Invalid directive 'accel_redirect': {msg}"
+                    ))
+                    .with_span(entry_span(accel_block)));
+                }
+                if accel_block.children.is_none() {
+                    return Err(ConfigurationValidationError::from(
+                        "`accel_redirect` directive must have a block",
+                    )
+                    .with_span(entry_span(accel_block)));
+                }
+            }
+        }
 
         // HTTP-only deployment check (per-host only)
         if !is_global {
             add_http_only_best_practice_diagnostics(config, ctx);
             add_location_best_practice_diagnostics(config, ctx);
+            add_accel_redirect_best_practice_diagnostics(config, ctx);
         }
 
         Ok(())
@@ -501,6 +548,24 @@ fn add_location_best_practice_diagnostics(
                 );
             } else {
                 unique_pathnames.insert(pathname.to_string());
+            }
+        }
+    }
+}
+
+fn add_accel_redirect_best_practice_diagnostics(
+    http: &ServerConfigurationBlock,
+    ctx: &mut ConfigurationValidatorContext,
+) {
+    let mut unique_targets = std::collections::HashSet::new();
+
+    for entry in http.directives.get("accel_redirect").unwrap_or(&vec![]) {
+        if let Some(target) = entry.args.first().and_then(|value| value.as_str()) {
+            if !unique_targets.insert(target.to_string()) {
+                ctx.add_best_practice_violation(
+                    format!("`accel_redirect` block with duplicate target: {target}"),
+                    entry_span(entry),
+                );
             }
         }
     }

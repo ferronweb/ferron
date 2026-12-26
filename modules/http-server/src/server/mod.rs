@@ -154,6 +154,14 @@ fn get_blocks_config_iter<'a>(
                     .map_or(([]).iter(), |entries| entries.iter())
                     .filter_map(|entry| entry.children.as_ref())
                     .flat_map(get_blocks_config_iter),
+            )
+            .chain(
+                block
+                    .directives
+                    .get("accel_redirect")
+                    .map_or(([]).iter(), |entries| entries.iter())
+                    .filter_map(|entry| entry.children.as_ref())
+                    .flat_map(get_blocks_config_iter),
             ),
     )
 }

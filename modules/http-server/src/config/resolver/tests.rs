@@ -12,8 +12,9 @@ use ferron_observability::CompositeEventSink;
 use http_body_util::{BodyExt, Empty};
 
 use super::super::prepare::{
-    PreparedConfiguration, PreparedHostConfigurationBlock, PreparedHostConfigurationErrorConfig,
-    PreparedHostConfigurationMatch, PreparedHostConfigurationMatcher,
+    PreparedConfiguration, PreparedHostConfigurationAccelRedirect, PreparedHostConfigurationBlock,
+    PreparedHostConfigurationErrorConfig, PreparedHostConfigurationMatch,
+    PreparedHostConfigurationMatcher,
 };
 use super::resolver::*;
 use crate::config::prepare::HostConfigs;
@@ -49,6 +50,7 @@ fn string_block(name: &str, value: &str) -> PreparedHostConfigurationBlock {
         directives: Arc::new(directives),
         matches: Vec::new(),
         error_config: Vec::new(),
+        accel_redirects: Vec::new(),
     }
 }
 
@@ -158,6 +160,7 @@ fn layers_multiple_matching_locations_additively() {
             },
         ],
         error_config: Vec::new(),
+        accel_redirects: Vec::new(),
     };
 
     let mut hosts = HostConfigs::new();
@@ -213,6 +216,7 @@ fn layers_multiple_matching_conditionals_additively() {
             },
         ],
         error_config: Vec::new(),
+        accel_redirects: Vec::new(),
     };
 
     let mut hosts = HostConfigs::new();
@@ -257,6 +261,7 @@ fn resolves_nested_location_inside_a_conditional_scope() {
             config: Arc::new(string_block("nested", "hit")),
         }],
         error_config: Vec::new(),
+        accel_redirects: Vec::new(),
     };
 
     let host = PreparedHostConfigurationBlock {
@@ -266,6 +271,7 @@ fn resolves_nested_location_inside_a_conditional_scope() {
             config: Arc::new(conditional_block),
         }],
         error_config: Vec::new(),
+        accel_redirects: Vec::new(),
     };
 
     let mut hosts = HostConfigs::new();
@@ -307,6 +313,7 @@ fn layers_error_handlers_from_matching_scopes() {
             error_code: Some(404),
             config: string_block("api_error", "yes"),
         }],
+        accel_redirects: Vec::new(),
     };
 
     let host = PreparedHostConfigurationBlock {
@@ -319,6 +326,7 @@ fn layers_error_handlers_from_matching_scopes() {
             error_code: None,
             config: string_block("host_error", "yes"),
         }],
+        accel_redirects: Vec::new(),
     };
 
     let mut hosts = HostConfigs::new();
@@ -383,4 +391,271 @@ fn wildcard_host_directives_do_not_leak_into_named_host() {
     );
     assert!(!result.configuration.get_entries("proxy", true).is_empty());
     assert!(!result.configuration.get_entries("root", false).is_empty());
+}
+
+fn string_directives(
+    pairs: &[(&str, &str)],
+) -> FxHashMap<String, Vec<ServerConfigurationDirectiveEntry>> {
+    let mut directives = FxHashMap::default();
+    for (k, v) in pairs {
+        directives.insert(
+            (*k).to_string(),
+            vec![ServerConfigurationDirectiveEntry {
+                args: vec![ServerConfigurationValue::String((*v).to_string(), None)],
+                children: None,
+                span: None,
+            }],
+        );
+    }
+    directives
+}
+
+#[test]
+fn accel_redirect_is_isolated_from_public_resolve_and_host_handlers() {
+    let global = ferron_core::config::ServerConfigurationBlock {
+        directives: Arc::new(string_directives(&[("global_default", "yes")])),
+        matchers: FxHashMap::default(),
+        span: None,
+    };
+
+    let host = PreparedHostConfigurationBlock {
+        directives: Arc::new(string_directives(&[
+            ("proxy", "http://127.0.0.1:8000"),
+            ("rewrite", "^/(.*)"),
+        ])),
+        matches: Vec::new(),
+        error_config: Vec::new(),
+        accel_redirects: vec![
+            PreparedHostConfigurationAccelRedirect {
+                target: "/protected".to_string(),
+                config: string_block("root", "/srv/protected"),
+            },
+            PreparedHostConfigurationAccelRedirect {
+                target: "/protected/deep".to_string(),
+                config: string_block("root", "/srv/deep"),
+            },
+        ],
+    };
+
+    let mut hosts = HostConfigs::new();
+    hosts.insert(Some("example.com".to_string()), Arc::new(host));
+    let mut prepared = PreparedConfiguration::new();
+    prepared.insert(Some("127.0.0.1".parse().unwrap()), hosts);
+
+    let resolver = ThreeStageResolver::from_prepared_with_global(prepared, Arc::new(global));
+    let ctx = make_test_context(empty_request(), "example.com");
+
+    // External resolve never matches accel_redirect directives directly.
+    let public = resolver
+        .resolve(
+            Some("127.0.0.1".parse().unwrap()),
+            "example.com",
+            "/protected/file.pdf",
+            &ctx,
+        )
+        .expect("host should resolve");
+    assert!(public.has_accel_redirect_targets);
+    assert!(public.configuration.get_value("root", false).is_none());
+    assert!(public.configuration.get_value("proxy", false).is_some());
+
+    // Longest prefix wins, strips matched segments, inherits global defaults,
+    // and does NOT inherit host proxy/rewrite.
+    let deep = resolver
+        .resolve_accel_redirect_path(
+            &public.accel_redirect_scopes,
+            "/protected/deep/file.pdf",
+            &ctx,
+        )
+        .expect("deep target should resolve");
+    assert_eq!(
+        deep.configuration
+            .get_value("root", false)
+            .and_then(|v| v.as_str()),
+        Some("/srv/deep")
+    );
+    assert_eq!(
+        deep.configuration
+            .get_entries("global_default", false)
+            .len(),
+        1,
+        "global default must appear exactly once when inherit=false"
+    );
+    assert!(deep.configuration.get_value("proxy", true).is_none());
+    assert!(deep.configuration.get_value("rewrite", true).is_none());
+    assert_eq!(
+        deep.location_path.path_segments,
+        vec!["protected".to_string(), "deep".to_string()]
+    );
+
+    // Non-matching prefix fails closed.
+    assert!(resolver
+        .resolve_accel_redirect_path(&public.accel_redirect_scopes, "/protected-other/x", &ctx)
+        .is_none());
+}
+
+#[test]
+fn accel_redirect_scopes_isolate_sibling_locations_and_wildcard_hosts() {
+    let wildcard = PreparedHostConfigurationBlock {
+        directives: Arc::new(FxHashMap::default()),
+        matches: Vec::new(),
+        error_config: Vec::new(),
+        accel_redirects: vec![PreparedHostConfigurationAccelRedirect {
+            target: "/wildcard-secret".to_string(),
+            config: string_block("root", "/srv/wildcard"),
+        }],
+    };
+
+    let app_a = PreparedHostConfigurationBlock {
+        directives: Arc::new(FxHashMap::default()),
+        matches: Vec::new(),
+        error_config: Vec::new(),
+        accel_redirects: vec![PreparedHostConfigurationAccelRedirect {
+            target: "/protected".to_string(),
+            config: string_block("root", "/srv/app-a"),
+        }],
+    };
+
+    let app_b = string_block("proxy", "http://127.0.0.1:8002");
+
+    let named = PreparedHostConfigurationBlock {
+        directives: Arc::new(FxHashMap::default()),
+        matches: vec![
+            PreparedHostConfigurationMatch {
+                matcher: PreparedHostConfigurationMatcher::Location("/app-a".to_string()),
+                config: Arc::new(app_a),
+            },
+            PreparedHostConfigurationMatch {
+                matcher: PreparedHostConfigurationMatcher::Location("/app-b".to_string()),
+                config: Arc::new(app_b),
+            },
+        ],
+        error_config: Vec::new(),
+        accel_redirects: vec![PreparedHostConfigurationAccelRedirect {
+            target: "/protected".to_string(),
+            config: string_block("root", "/srv/host"),
+        }],
+    };
+
+    let mut hosts = HostConfigs::new();
+    hosts.insert(None, Arc::new(wildcard));
+    hosts.insert(Some("example.com".to_string()), Arc::new(named));
+    let mut prepared = PreparedConfiguration::new();
+    prepared.insert(Some("127.0.0.1".parse().unwrap()), hosts);
+
+    let resolver = ThreeStageResolver::from_prepared(prepared);
+    let ctx = make_test_context(empty_request(), "example.com");
+
+    let res_a = resolver
+        .resolve(
+            Some("127.0.0.1".parse().unwrap()),
+            "example.com",
+            "/app-a/dl",
+            &ctx,
+        )
+        .unwrap();
+    let res_b = resolver
+        .resolve(
+            Some("127.0.0.1".parse().unwrap()),
+            "example.com",
+            "/app-b/dl",
+            &ctx,
+        )
+        .unwrap();
+
+    // Location target overrides host target for /app-a.
+    let target_a = resolver
+        .resolve_accel_redirect_path(&res_a.accel_redirect_scopes, "/protected/f", &ctx)
+        .unwrap();
+    assert_eq!(
+        target_a
+            .configuration
+            .get_value("root", false)
+            .and_then(|v| v.as_str()),
+        Some("/srv/app-a")
+    );
+
+    // /app-b sees host target, NOT /app-a's target.
+    let target_b = resolver
+        .resolve_accel_redirect_path(&res_b.accel_redirect_scopes, "/protected/f", &ctx)
+        .unwrap();
+    assert_eq!(
+        target_b
+            .configuration
+            .get_value("root", false)
+            .and_then(|v| v.as_str()),
+        Some("/srv/host")
+    );
+
+    // Named host does not inherit wildcard host's accel_redirect targets.
+    assert!(resolver
+        .resolve_accel_redirect_path(&res_a.accel_redirect_scopes, "/wildcard-secret/f", &ctx)
+        .is_none());
+}
+
+#[test]
+fn accel_redirect_named_target_and_nested_if() {
+    let expr_head = ServerConfigurationMatcherExpr {
+        left: ServerConfigurationMatcherOperand::Identifier("request.method".to_string()),
+        right: ServerConfigurationMatcherOperand::String("HEAD".to_string()),
+        op: ServerConfigurationMatcherOperator::Eq,
+    };
+
+    let named_target = PreparedHostConfigurationBlock {
+        directives: Arc::new(string_directives(&[("root", "/srv/fallback")])),
+        matches: vec![PreparedHostConfigurationMatch {
+            matcher: PreparedHostConfigurationMatcher::IfConditional(vec![expr_head]),
+            config: Arc::new(string_block("matched_if", "yes")),
+        }],
+        error_config: Vec::new(),
+        accel_redirects: Vec::new(),
+    };
+
+    let host = PreparedHostConfigurationBlock {
+        directives: Arc::new(string_directives(&[("proxy", "http://127.0.0.1:8000")])),
+        matches: Vec::new(),
+        error_config: Vec::new(),
+        accel_redirects: vec![PreparedHostConfigurationAccelRedirect {
+            target: "@fallback".to_string(),
+            config: named_target,
+        }],
+    };
+
+    let mut hosts = HostConfigs::new();
+    hosts.insert(Some("example.com".to_string()), Arc::new(host));
+    let mut prepared = PreparedConfiguration::new();
+    prepared.insert(Some("127.0.0.1".parse().unwrap()), hosts);
+
+    let resolver = ThreeStageResolver::from_prepared(prepared);
+    let mut req = empty_request();
+    *req.method_mut() = http::Method::HEAD;
+    let ctx = make_test_context(req, "example.com");
+
+    let public = resolver
+        .resolve(
+            Some("127.0.0.1".parse().unwrap()),
+            "example.com",
+            "/orig/path",
+            &ctx,
+        )
+        .unwrap();
+    let target = resolver
+        .resolve_accel_redirect_named(
+            &public.accel_redirect_scopes,
+            "@fallback",
+            "/orig/path",
+            &ctx,
+        )
+        .unwrap();
+    assert_eq!(
+        target
+            .configuration
+            .get_value("root", false)
+            .and_then(|v| v.as_str()),
+        Some("/srv/fallback")
+    );
+    assert_eq!(
+        read_string(&target.configuration, "matched_if").as_deref(),
+        Some("yes")
+    );
+    assert!(target.location_path.path_segments.is_empty());
 }

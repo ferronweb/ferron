@@ -1,8 +1,11 @@
 use std::fmt;
 use std::net::IpAddr;
+use std::sync::Arc;
 
 use ferron_core::config::layer::LayeredConfiguration;
 use ferron_core::config::ServerConfigurationMatcherExpr;
+
+use super::resolver::CompiledBlock;
 
 /// Represents a resolved location path through the configuration tree
 #[derive(Debug, Clone, Default)]
@@ -60,6 +63,10 @@ pub struct ResolutionResult {
     pub location_path: ResolvedLocationPath,
     /// Whether error configuration resolution is possible
     pub has_error_config: bool,
+    /// Whether any `accel_redirect` target blocks are in scope for this resolution
+    pub has_accel_redirect_targets: bool,
+    /// Active host/location scopes searched when resolving `X-Accel-Redirect` targets
+    pub(crate) accel_redirect_scopes: Vec<Arc<CompiledBlock>>,
 }
 
 impl ResolutionResult {
@@ -73,6 +80,19 @@ impl ResolutionResult {
             configuration,
             location_path,
             has_error_config,
+            has_accel_redirect_targets: false,
+            accel_redirect_scopes: Vec::new(),
         }
+    }
+
+    #[inline]
+    pub(crate) fn with_accel_redirect(
+        mut self,
+        has_accel_redirect_targets: bool,
+        accel_redirect_scopes: Vec<Arc<CompiledBlock>>,
+    ) -> Self {
+        self.has_accel_redirect_targets = has_accel_redirect_targets;
+        self.accel_redirect_scopes = accel_redirect_scopes;
+        self
     }
 }
