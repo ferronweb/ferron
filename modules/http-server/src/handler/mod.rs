@@ -971,6 +971,30 @@ async fn request_handler_inner(
                     ))
                 }
             }
+            HttpResponse::InternalRedirect { .. } => {
+                if let Some(response) = execute_error_pipeline(
+                    error_pipeline,
+                    500,
+                    None,
+                    ctx.configuration.clone(),
+                    trace_context,
+                    &events,
+                    request_span_key.as_deref(),
+                    resolved_control_plane_metadata.clone(),
+                    ctx.variables,
+                )
+                .await
+                {
+                    Ok(response)
+                } else {
+                    Ok(builtin_error_response(
+                        500,
+                        None,
+                        admin_email,
+                        fallback_trace_id.as_deref(),
+                    ))
+                }
+            }
             HttpResponse::Abort => Err(io::Error::other("Aborted")),
         },
         auth_user,

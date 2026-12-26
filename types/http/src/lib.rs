@@ -15,6 +15,7 @@
 
 #[cfg(feature = "abuse")]
 pub mod abuse;
+pub mod accel_redirect;
 pub mod access_log;
 pub mod client_ip;
 pub mod file_descriptor;
@@ -52,6 +53,15 @@ pub enum HttpResponse {
     Custom(Response<UnsyncBoxBody<bytes::Bytes, std::io::Error>>),
     /// Use the builtin error page for the given status code, with optional header overrides.
     BuiltinError(u16, Option<HeaderMap>),
+    /// Internal redirect emitted by a trusted upstream via `X-Accel-Redirect`.
+    InternalRedirect {
+        /// Raw target URI path (and optional query) or `@name` from `X-Accel-Redirect`.
+        target: String,
+        /// Safe upstream headers to preserve onto the resolved target response.
+        preserved_headers: HeaderMap,
+        /// Optional allowlist of target prefixes or `@name`s from the emitting upstream.
+        allowed_prefixes: Option<Vec<String>>,
+    },
     /// Abort the connection without sending a response.
     Abort,
 }
@@ -97,6 +107,8 @@ pub struct HttpContext {
     pub https_port: Option<u16>,
     /// Whether to suppress the `Server` header in responses.
     pub hide_server: bool,
+    /// Whether any explicit `accel_redirect` target blocks are in scope for this request.
+    pub has_accel_redirect_targets: bool,
     /// Extensible per-request state. Modules store typed values here.
     pub extensions: TypeMap,
 }
