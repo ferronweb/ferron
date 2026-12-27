@@ -88,6 +88,33 @@ Ferron removes the `Proxy` request header to prevent the [httpoxy](https://httpo
 
 Ferron sets the working directory to the directory that contains the script file. If a script exits with a non-zero status, Ferron returns `500 Internal Server Error`. It trims the stderr output and logs a `WARN` message.
 
+### `x_accel_redirect`
+
+| Nested directive   | Arguments                        | Description                                                                                                                                   | Default |
+| ------------------ | -------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
+| `x_accel_redirect` | `[bool]` or `<prefix\|@name>...` | Controls whether Ferron honors `X-Accel-Redirect` headers from CGI scripts. Optionally restricts allowed prefixes or `@name` targets.          | `true`  |
+
+By default, Ferron allows any in-scope [`accel_redirect`](/docs/configuration/routing/url-processing#internal-redirects) target and ignores `X-Accel-Redirect` when no targets are in scope.
+
+- `x_accel_redirect` or `x_accel_redirect true`: allow any in-scope `accel_redirect` target.
+- `x_accel_redirect false`: ignore `X-Accel-Redirect` from this CGI handler even when targets exist.
+- `x_accel_redirect <prefix|@name>...`: restrict this CGI handler to the listed path prefixes or `@name` targets. Ferron checks targets on segment boundaries after path canonicalization. Repeat this directive to add more targets. A later boolean overrides earlier entries. Do not mix booleans and strings on the same directive line.
+
+```ferron
+example.com {
+    root /var/www/html
+
+    accel_redirect "/protected" {
+        root /srv/protected
+    }
+
+    cgi {
+        extension ".py"
+        x_accel_redirect "/protected"
+    }
+}
+```
+
 ## Default interpreters
 
 Ferron uses these interpreters when no `interpreter` directive matches.

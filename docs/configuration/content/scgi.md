@@ -62,6 +62,35 @@ Values use the same interpolation syntax as other directives. Variables set here
 
 Ferron removes the `Proxy` request header to prevent the [httpoxy](https://httpoxy.org/) vulnerability. It sets `SERVER_SOFTWARE`, `SERVER_NAME`, `SERVER_ADDR`, `SERVER_PORT`, `REQUEST_URI`, `QUERY_STRING`, `PATH_INFO`, `SCRIPT_NAME`, `AUTH_TYPE`, `REMOTE_USER`, and `SERVER_ADMIN` automatically.
 
+### `x_accel_redirect`
+
+| Nested directive   | Arguments                        | Description                                                                                                                                    | Default |
+| ------------------ | -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
+| `x_accel_redirect` | `[bool]` or `<prefix\|@name>...` | Controls whether Ferron honors `X-Accel-Redirect` headers from the SCGI backend. Optionally restricts allowed prefixes or `@name` targets.     | `true`  |
+
+By default, Ferron allows any in-scope [`accel_redirect`](/docs/configuration/routing/url-processing#internal-redirects) target and ignores `X-Accel-Redirect` when no targets are in scope.
+
+- `x_accel_redirect` or `x_accel_redirect true`: allow any in-scope `accel_redirect` target.
+- `x_accel_redirect false`: ignore `X-Accel-Redirect` from this backend even when targets exist.
+- `x_accel_redirect <prefix|@name>...`: restrict this backend to the listed path prefixes or `@name` targets. Ferron checks targets on segment boundaries after path canonicalization. Repeat this directive to add more targets. A later boolean overrides earlier entries. Do not mix booleans and strings on the same directive line.
+
+```ferron
+example.com {
+    accel_redirect "/protected" {
+        root /srv/protected
+    }
+
+    accel_redirect "@fallback" {
+        root /srv/fallback
+    }
+
+    scgi {
+        backend tcp://127.0.0.1:4000
+        x_accel_redirect "/protected" "@fallback"
+    }
+}
+```
+
 ## Environment variables
 
 Ferron sets these SCGI environment variables automatically.
