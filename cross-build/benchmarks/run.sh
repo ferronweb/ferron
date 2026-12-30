@@ -141,8 +141,15 @@ obtain_sysroot_ld_library_paths() {
         IFS=' ' read -r -a ld_so_conf_paths <<< "${ld_so_conf_paths_str}"
         ld_so_conf_paths=( "${ld_so_conf_paths[@]/#/${sysroot}}" )
 
+        echo "${ld_so_conf_includes[*]}" >&2
+        echo "${ld_so_conf_paths[*]}" >&2
+        echo "$sysroot" >&2
+
         ld_library_paths+=(${ld_so_conf_paths[@]})
+        local oldstate="$(shopt -p nullglob)"
+        shopt -s nullglob
         ld_so_conf_files+=(${ld_so_conf_includes[@]})
+        eval "$oldstate"
         ld_so_conf_file="${ld_so_conf_files[0]:-}"
         ld_so_conf_files=(${ld_so_conf_files[@]:1})
     done
@@ -456,6 +463,14 @@ main() {
 		# to prevent libc assertion issues
 	    local host_ld_library_paths
 	    host_ld_library_paths=$(obtain_sysroot_ld_library_paths /)
+            # Some distros (like Fedora) don't list libc path inside ld.so.conf,
+            # so try also locating libc directly
+            local host_ld_libc_path
+            host_ld_libc_path=$((ldd /bin/ls 2>/dev/null | awk '/libc\.so/{print $3}') || true)
+            if [[ -n "${host_ld_libc_path}" ]]; then
+                    host_ld_library_paths="$(dirname ${host_ld_libc_path}):${host_ld_library_paths}"
+                    host_ld_library_paths="${host_ld_library_paths%%:}"
+            fi
 	    if [[ -z "${host_ld_library_paths}" ]]; then
 		    host_ld_library_paths="/usr/local/lib:/lib:/usr/lib"
 	    else
@@ -463,6 +478,7 @@ main() {
 		fi
 		if [[ -n "${host_ld_library_paths}" ]]; then
 			ld_library_path="${host_ld_library_paths}:${ld_library_path}"
+			ld_library_path="${ld_library_path%%:}"
 		fi
 	fi
 
