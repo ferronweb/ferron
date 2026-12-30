@@ -68,5 +68,6 @@ image = "ghcr.io/cross-rs/x86_64-unknown-freebsd:edge"
 # FreeBSD target environment variables (for bindgen to work)
 [target.x86_64-unknown-freebsd.env]
 passthrough = [
-    "BINDGEN_EXTRA_CLANG_ARGS_x86_64_unknown_freebsd=--sysroot=/usr/local/x86_64-unknown-freebsd13 -idirafter/usr/local/x86_64-unknown-freebsd13/include",
+    "BINDGEN_EXTRA_CLANG_ARGS_x86_64_unknown_freebsd=--sysroot=/usr/local/x86_64-unknown-freebsd14 -idirafter/usr/local/x86_64-unknown-freebsd14/include",
 ]
+
