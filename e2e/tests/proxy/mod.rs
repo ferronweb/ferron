@@ -1,6 +1,7 @@
 #[path = "../common/mod.rs"]
 mod common;
 
+mod accel_redirect;
 mod affinity;
 mod circuit_half_open_timeout;
 mod circuit_latency;

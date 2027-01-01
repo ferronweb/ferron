@@ -671,6 +671,102 @@ pub async fn send_via_wrapper(
             (None, false)
         };
 
+        if let Some(action) = ferron_http::accel_redirect::extract_accel_redirect(
+            &parts.headers,
+            &config.x_accel_redirect,
+            ctx.has_accel_redirect_targets,
+        ) {
+            if return_later && !body.is_end_stream() {
+                if let Some(pool_return_info) = pool_return_info {
+                    const MAX_DRAIN_BYTES: usize = 64 * 1024;
+                    // Drain small HTTP/1.x bodies so the connection can safely
+                    // return to the pool; discard if EOF is not reached cleanly
+                    // within the byte limit or if the connection is closed.
+                    zincio::spawn(async move {
+                        let mut body = body;
+                        let mut drained = 0usize;
+                        let mut clean_eof = true;
+                        loop {
+                            match body.frame().await {
+                                Some(Ok(frame)) => {
+                                    if let Some(data) = frame.data_ref() {
+                                        drained = drained.saturating_add(data.len());
+                                        if drained > MAX_DRAIN_BYTES {
+                                            clean_eof = false;
+                                            break;
+                                        }
+                                    }
+                                }
+                                Some(Err(_)) => {
+                                    clean_eof = false;
+                                    break;
+                                }
+                                None => break,
+                            }
+                        }
+                        drop(body);
+                        if clean_eof && !pool_return_info.is_closed() {
+                            drop(pool_return_info);
+                        } else {
+                            pool_return_info.discard();
+                        }
+                        drop(tracked_connection);
+                    });
+                } else {
+                    drop(body);
+                    drop(tracked_connection);
+                }
+            } else {
+                drop(body);
+                if let Some(pool_return_info) = pool_return_info {
+                    if pool_return_info.is_closed() {
+                        pool_return_info.discard();
+                    } else {
+                        drop(pool_return_info);
+                    }
+                }
+                drop(tracked_connection);
+            }
+
+            return match action {
+                ferron_http::accel_redirect::AccelRedirectAction::Redirect {
+                    target,
+                    preserved_headers,
+                    allowed_prefixes,
+                } => Ok(ferron_http::HttpResponse::InternalRedirect {
+                    target,
+                    preserved_headers,
+                    allowed_prefixes,
+                }),
+                ferron_http::accel_redirect::AccelRedirectAction::Forbidden { target } => {
+                    ctx.events.emit(ferron_observability::Event::Log(
+                        ferron_observability::LogEvent {
+                            level: ferron_observability::LogLevel::Error,
+                            message: format!(
+                                "Reverse proxy: forbidden or invalid X-Accel-Redirect target: {target}"
+                            ),
+                            summary: "Reverse proxy: forbidden X-Accel-Redirect target".into(),
+                            target: "ferron-http-proxy",
+                            attributes: vec![
+                                (
+                                    "error.type",
+                                    ferron_observability::LogAttributeValue::StaticStr(
+                                        "accel_redirect_error",
+                                    ),
+                                ),
+                                (
+                                    "accel_redirect.target",
+                                    ferron_observability::LogAttributeValue::String(target),
+                                ),
+                            ],
+                            trace_context: current_event_trace_context(ctx),
+                        },
+                    ));
+                    Ok(ferron_http::HttpResponse::BuiltinError(502, None))
+                }
+            };
+        }
+
         if config.intercept_errors && status.as_u16() >= 400 {
             if return_later && pool_return_info.is_some() && !body.is_end_stream() {
                 // If there's a body and an HTTP/1.x connection would be returned,

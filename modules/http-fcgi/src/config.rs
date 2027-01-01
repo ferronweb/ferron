@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use ferron_core::config::ServerConfigurationDirectiveEntry;
+use ferron_http::accel_redirect::{parse_accel_redirect_policy, AccelRedirectPolicy};
 use ferron_http::HttpContext;
 
 /*
@@ -19,6 +20,7 @@ pub struct FcgiConfiguration {
     pub pass: bool,
     pub keepalive: bool,
     pub local_limit: Option<usize>,
+    pub x_accel_redirect: AccelRedirectPolicy,
 }
 
 impl FcgiConfiguration {
@@ -45,6 +47,7 @@ impl FcgiConfiguration {
                 local_limit: None,
                 pass: !is_fcgi_php,
                 keepalive: false,
+                x_accel_redirect: AccelRedirectPolicy::AnyConfigured,
             });
         };
 
@@ -103,6 +106,7 @@ impl FcgiConfiguration {
                 .is_none_or(|e| e.get_flag())
         };
         let keepalive = cgi_children.get_flag("keepalive");
+        let x_accel_redirect = parse_accel_redirect_policy(cgi_children);
 
         Some(FcgiConfiguration {
             extensions,
@@ -111,6 +115,7 @@ impl FcgiConfiguration {
             local_limit,
             pass,
             keepalive,
+            x_accel_redirect,
         })
     }
 
@@ -127,5 +132,144 @@ impl FcgiConfiguration {
             }
         }
         result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use ferron_core::config::{
+        ServerConfigurationBlock, ServerConfigurationDirectiveEntry, ServerConfigurationValue,
+    };
+    use rustc_hash::FxHashMap;
+
+    use super::*;
+
+    fn make_entry(
+        args: Vec<ServerConfigurationValue>,
+        children: Option<ServerConfigurationBlock>,
+    ) -> ServerConfigurationDirectiveEntry {
+        ServerConfigurationDirectiveEntry {
+            args,
+            children,
+            span: None,
+        }
+    }
+
+    fn make_block(
+        directives: FxHashMap<String, Vec<ServerConfigurationDirectiveEntry>>,
+    ) -> ServerConfigurationBlock {
+        ServerConfigurationBlock {
+            directives: Arc::new(directives),
+            matchers: FxHashMap::default(),
+            span: None,
+        }
+    }
+
+    fn parse_first_fcgi(entry: ServerConfigurationDirectiveEntry) -> FcgiConfiguration {
+        let mut directives = FxHashMap::default();
+        directives.insert("fcgi".to_string(), vec![entry]);
+        let mut ctx = HttpContext::default();
+        ctx.configuration
+            .add_layer(Arc::new(make_block(directives)));
+        let mut configs = FcgiConfiguration::from_http_ctx(&ctx);
+        assert_eq!(configs.len(), 1);
+        configs.remove(0)
+    }
+
+    #[test]
+    fn parses_x_accel_redirect_defaults_without_children() {
+        let config = parse_first_fcgi(make_entry(
+            vec![ServerConfigurationValue::String(
+                "tcp://127.0.0.1:9000".to_string(),
+                None,
+            )],
+            None,
+        ));
+        assert_eq!(config.x_accel_redirect, AccelRedirectPolicy::AnyConfigured);
+    }
+
+    #[test]
+    fn parses_x_accel_redirect_defaults_when_omitted_in_block() {
+        let mut sub = FxHashMap::default();
+        sub.insert(
+            "backend".to_string(),
+            vec![make_entry(
+                vec![ServerConfigurationValue::String(
+                    "tcp://127.0.0.1:9000".to_string(),
+                    None,
+                )],
+                None,
+            )],
+        );
+        let config = parse_first_fcgi(make_entry(
+            vec![ServerConfigurationValue::Boolean(true, None)],
+            Some(make_block(sub)),
+        ));
+        assert_eq!(config.x_accel_redirect, AccelRedirectPolicy::AnyConfigured);
+    }
+
+    #[test]
+    fn parses_x_accel_redirect_disabled() {
+        let mut sub = FxHashMap::default();
+        sub.insert(
+            "backend".to_string(),
+            vec![make_entry(
+                vec![ServerConfigurationValue::String(
+                    "tcp://127.0.0.1:9000".to_string(),
+                    None,
+                )],
+                None,
+            )],
+        );
+        sub.insert(
+            "x_accel_redirect".to_string(),
+            vec![make_entry(
+                vec![ServerConfigurationValue::Boolean(false, None)],
+                None,
+            )],
+        );
+        let config = parse_first_fcgi(make_entry(
+            vec![ServerConfigurationValue::Boolean(true, None)],
+            Some(make_block(sub)),
+        ));
+        assert_eq!(config.x_accel_redirect, AccelRedirectPolicy::Disabled);
+    }
+
+    #[test]
+    fn parses_x_accel_redirect_allow_prefixes() {
+        let mut sub = FxHashMap::default();
+        sub.insert(
+            "backend".to_string(),
+            vec![make_entry(
+                vec![ServerConfigurationValue::String(
+                    "tcp://127.0.0.1:9000".to_string(),
+                    None,
+                )],
+                None,
+            )],
+        );
+        sub.insert(
+            "x_accel_redirect".to_string(),
+            vec![make_entry(
+                vec![
+                    ServerConfigurationValue::String("/protected".to_string(), None),
+                    ServerConfigurationValue::String("@downloads".to_string(), None),
+                ],
+                None,
+            )],
+        );
+        let config = parse_first_fcgi(make_entry(
+            vec![ServerConfigurationValue::Boolean(true, None)],
+            Some(make_block(sub)),
+        ));
+        assert_eq!(
+            config.x_accel_redirect,
+            AccelRedirectPolicy::AllowPrefixes(vec![
+                "/protected".to_string(),
+                "@downloads".to_string(),
+            ])
+        );
     }
 }

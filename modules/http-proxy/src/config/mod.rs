@@ -349,5 +349,87 @@ fn parse_proxy_block(
         }
     }
 
+    cfg.x_accel_redirect = ferron_http::accel_redirect::parse_accel_redirect_policy(block);
+
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use ferron_core::config::{
+        ServerConfigurationBlock, ServerConfigurationDirectiveEntry, ServerConfigurationValue,
+    };
+    use ferron_http::accel_redirect::AccelRedirectPolicy;
+    use rustc_hash::FxHashMap;
+
+    use super::{parse_proxy_block, ProxyConfig};
+
+    fn make_block(entries: Vec<ServerConfigurationDirectiveEntry>) -> ServerConfigurationBlock {
+        let mut directives = FxHashMap::default();
+        if !entries.is_empty() {
+            directives.insert("x_accel_redirect".to_string(), entries);
+        }
+        ServerConfigurationBlock {
+            directives: Arc::new(directives),
+            matchers: FxHashMap::default(),
+            span: None,
+        }
+    }
+
+    #[test]
+    fn parses_x_accel_redirect_omitted() {
+        let block = make_block(vec![]);
+        let mut cfg = ProxyConfig::default();
+        let ctx = ferron_http::HttpContext::default();
+        parse_proxy_block(&block, &mut cfg, &ctx).expect("parse should succeed");
+        assert_eq!(cfg.x_accel_redirect, AccelRedirectPolicy::AnyConfigured);
+    }
+
+    #[test]
+    fn parses_x_accel_redirect_false() {
+        let block = make_block(vec![ServerConfigurationDirectiveEntry {
+            args: vec![ServerConfigurationValue::Boolean(false, None)],
+            children: None,
+            span: None,
+        }]);
+        let mut cfg = ProxyConfig::default();
+        let ctx = ferron_http::HttpContext::default();
+        parse_proxy_block(&block, &mut cfg, &ctx).expect("parse should succeed");
+        assert_eq!(cfg.x_accel_redirect, AccelRedirectPolicy::Disabled);
+    }
+
+    #[test]
+    fn parses_x_accel_redirect_prefix_list() {
+        let block = make_block(vec![
+            ServerConfigurationDirectiveEntry {
+                args: vec![ServerConfigurationValue::String(
+                    "/protected".to_string(),
+                    None,
+                )],
+                children: None,
+                span: None,
+            },
+            ServerConfigurationDirectiveEntry {
+                args: vec![
+                    ServerConfigurationValue::String("/downloads".to_string(), None),
+                    ServerConfigurationValue::String("@internal".to_string(), None),
+                ],
+                children: None,
+                span: None,
+            },
+        ]);
+        let mut cfg = ProxyConfig::default();
+        let ctx = ferron_http::HttpContext::default();
+        parse_proxy_block(&block, &mut cfg, &ctx).expect("parse should succeed");
+        assert_eq!(
+            cfg.x_accel_redirect,
+            AccelRedirectPolicy::AllowPrefixes(vec![
+                "/protected".to_string(),
+                "/downloads".to_string(),
+                "@internal".to_string(),
+            ])
+        );
+    }
 }

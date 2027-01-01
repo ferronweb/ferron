@@ -119,6 +119,35 @@ example.com {
 
 Ferron keeps idle connections in a pool. Combine keepalive with `limit` to cap the pool for each upstream. Keepalive helps high-traffic sites where connection setup is expensive.
 
+### `x_accel_redirect`
+
+| Nested directive   | Arguments                        | Description                                                                                                                                       | Default |
+| ------------------ | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
+| `x_accel_redirect` | `[bool]` or `<prefix\|@name>...` | Controls whether Ferron honors `X-Accel-Redirect` headers from the FastCGI backend. Optionally restricts allowed prefixes or `@name` targets.     | `true`  |
+
+By default, Ferron allows any in-scope [`accel_redirect`](/docs/configuration/routing/url-processing#internal-redirects) target and ignores `X-Accel-Redirect` when no targets are in scope.
+
+- `x_accel_redirect` or `x_accel_redirect true`: allow any in-scope `accel_redirect` target.
+- `x_accel_redirect false`: ignore `X-Accel-Redirect` from this backend even when targets exist.
+- `x_accel_redirect <prefix|@name>...`: restrict this backend to the listed path prefixes or `@name` targets. Ferron checks targets on segment boundaries after path canonicalization. Repeat this directive to add more targets. A later boolean overrides earlier entries. Do not mix booleans and strings on the same directive line.
+
+```ferron
+example.com {
+    root /var/www/html
+
+    accel_redirect "/protected" {
+        root /srv/protected
+    }
+
+    fcgi {
+        backend unix:///run/php/php8.4-fpm.sock
+        pass false
+        extension ".php"
+        x_accel_redirect "/protected"
+    }
+}
+```
+
 ## `fcgi_php`
 
 `fcgi_php` is a shortcut for PHP FastCGI backends. It enables FastCGI and registers the `.php` extension. Use it for PHP-FPM applications.
@@ -159,6 +188,8 @@ example.com {
 ```
 
 For a Unix socket, check that the Ferron process can access the socket. Check the owner, group, and mode in the PHP-FPM pool configuration.
+
+By default, Ferron honors any in-scope [`accel_redirect`](/docs/configuration/routing/url-processing#internal-redirects) target from `fcgi_php` and ignores `X-Accel-Redirect` when no targets exist. To disable `X-Accel-Redirect` or restrict targets with full validation, use an explicit `fcgi` block. Set `pass false`, `extension ".php"`, and `x_accel_redirect`, as shown above. The FastCGI config loader also reads `x_accel_redirect` from `fcgi_php` block form. The validator checks subdirectives only on `fcgi` blocks.
 
 ## Connection pooling
 

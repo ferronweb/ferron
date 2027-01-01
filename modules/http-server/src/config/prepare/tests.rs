@@ -709,3 +709,124 @@ fn test_if_not_missing_children_error() {
         .to_string()
         .contains("`if_not` directive must have a block"));
 }
+
+#[test]
+fn test_accel_redirect_prefix_and_named_targets() {
+    let protected_block = create_block_with_directives(vec![(
+        "root".to_string(),
+        vec![ServerConfigurationValue::String(
+            "/srv/protected".into(),
+            None,
+        )],
+        None,
+    )]);
+    let named_block = create_block_with_directives(vec![(
+        "root".to_string(),
+        vec![ServerConfigurationValue::String(
+            "/srv/fallback".into(),
+            None,
+        )],
+        None,
+    )]);
+
+    let block = create_block_with_directives(vec![
+        (
+            "accel_redirect".to_string(),
+            vec![ServerConfigurationValue::String("/protected".into(), None)],
+            Some(protected_block),
+        ),
+        (
+            "accel_redirect".to_string(),
+            vec![ServerConfigurationValue::String("@fallback".into(), None)],
+            Some(named_block),
+        ),
+    ]);
+
+    let prepared = prepare_host_block(block).unwrap();
+    assert_eq!(prepared.accel_redirects.len(), 2);
+    assert_eq!(prepared.accel_redirects[0].target, "/protected");
+    assert_eq!(prepared.accel_redirects[1].target, "@fallback");
+}
+
+#[test]
+fn test_accel_redirect_duplicate_merged() {
+    let first = create_block_with_directives(vec![(
+        "root".to_string(),
+        vec![ServerConfigurationValue::String(
+            "/srv/protected".into(),
+            None,
+        )],
+        None,
+    )]);
+    let second = create_block_with_directives(vec![(
+        "compressed".to_string(),
+        vec![ServerConfigurationValue::Boolean(false, None)],
+        None,
+    )]);
+    let block = create_block_with_directives(vec![
+        (
+            "accel_redirect".to_string(),
+            vec![ServerConfigurationValue::String("/protected".into(), None)],
+            Some(first),
+        ),
+        (
+            "accel_redirect".to_string(),
+            vec![ServerConfigurationValue::String("/protected".into(), None)],
+            Some(second),
+        ),
+    ]);
+
+    let prepared = prepare_host_block(block).unwrap();
+    assert_eq!(prepared.accel_redirects.len(), 1);
+    assert!(prepared.accel_redirects[0]
+        .config
+        .directives
+        .contains_key("root"));
+    assert!(prepared.accel_redirects[0]
+        .config
+        .directives
+        .contains_key("compressed"));
+}
+
+#[test]
+fn test_accel_redirect_missing_block_error() {
+    let block = create_block_with_directives(vec![(
+        "accel_redirect".to_string(),
+        vec![ServerConfigurationValue::String("/protected".into(), None)],
+        None,
+    )]);
+
+    let result = prepare_host_block(block);
+    assert!(result.is_err());
+    assert!(result
+        .unwrap_err()
+        .to_string()
+        .contains("`accel_redirect` directive must have a block"));
+}
+
+#[test]
+fn test_accel_redirect_nested_in_location() {
+    let accel_block = create_block_with_directives(vec![(
+        "root".to_string(),
+        vec![ServerConfigurationValue::String("/srv/app-a".into(), None)],
+        None,
+    )]);
+    let location_block = create_block_with_directives(vec![(
+        "accel_redirect".to_string(),
+        vec![ServerConfigurationValue::String("/protected".into(), None)],
+        Some(accel_block),
+    )]);
+    let host_block = create_block_with_directives(vec![(
+        "location".to_string(),
+        vec![ServerConfigurationValue::String("/app-a".into(), None)],
+        Some(location_block),
+    )]);
+
+    let prepared = prepare_host_block(host_block).unwrap();
+    assert_eq!(prepared.matches.len(), 1);
+    assert_eq!(prepared.matches[0].config.accel_redirects.len(), 1);
+    assert_eq!(
+        prepared.matches[0].config.accel_redirects[0].target,
+        "/protected"
+    );
+}

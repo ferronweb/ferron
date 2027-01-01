@@ -56,10 +56,47 @@ impl<T> ErrorHandlerStatusLookup<T> {
 }
 
 #[derive(Debug)]
-struct CompiledBlock {
+struct AccelRedirectLookup<T> {
+    prefix_targets: HostLookupTree<T>,
+    named_targets: FxHashMap<String, T>,
+    has_any: bool,
+}
+
+impl<T> Default for AccelRedirectLookup<T> {
+    #[inline]
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<T> AccelRedirectLookup<T> {
+    #[inline]
+    fn new() -> Self {
+        Self {
+            prefix_targets: HostLookupTree::new(),
+            named_targets: FxHashMap::default(),
+            has_any: false,
+        }
+    }
+
+    #[inline]
+    fn insert(&mut self, target: &str, value: T) {
+        if target.starts_with('@') {
+            self.named_targets.insert(target.to_string(), value);
+        } else {
+            let key = ThreeStageResolver::path_lookup_key(target);
+            self.prefix_targets.insert_node(key).replace(value);
+        }
+        self.has_any = true;
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct CompiledBlock {
     layer: Arc<ServerConfigurationBlock>,
     branches: HostLookupTree<Arc<CompiledBlock>>,
     error_handlers: ErrorHandlerStatusLookup<Arc<CompiledBlock>>,
+    accel_redirects: AccelRedirectLookup<Arc<CompiledBlock>>,
 }
 
 #[derive(Debug, Clone)]
@@ -79,6 +116,7 @@ struct BaseResolution {
     configuration: LayeredConfiguration,
     location_path: ResolvedLocationPath,
     matched_scopes: Vec<MatchedScope>,
+    active_host_scopes: Vec<Arc<CompiledBlock>>,
 }
 
 pub struct ThreeStageResolver {
@@ -136,13 +174,180 @@ impl ThreeStageResolver {
     ) -> Option<ResolutionResult> {
         let ip = ip.map(|a| a.to_canonical());
         let base = self.resolve_base(ip, hostname, path, ctx)?;
-        Some(ResolutionResult::new(
-            base.configuration,
-            base.location_path,
-            base.matched_scopes
-                .iter()
-                .any(|s| !s.block.error_handlers.status_code_values.is_empty()),
-        ))
+        let has_accel_redirect_targets = base
+            .active_host_scopes
+            .iter()
+            .any(|s| s.accel_redirects.has_any);
+        Some(
+            ResolutionResult::new(
+                base.configuration,
+                base.location_path,
+                base.matched_scopes
+                    .iter()
+                    .any(|s| !s.block.error_handlers.status_code_values.is_empty()),
+            )
+            .with_accel_redirect(has_accel_redirect_targets, base.active_host_scopes),
+        )
+    }
+
+    /// Resolve a prefix `X-Accel-Redirect` target against the active non-public
+    /// `accel_redirect` scopes, building an isolated `LayeredConfiguration`
+    /// that inherits only global defaults (not parent host/location handlers).
+    #[inline]
+    pub(crate) fn resolve_accel_redirect_path(
+        &self,
+        scopes: &[Arc<CompiledBlock>],
+        path: &str,
+        ctx: &HttpContext,
+    ) -> Option<ResolutionResult> {
+        let target_path_keys = Self::path_lookup_key(path);
+        let target_path_segments = Self::split_path_segments(path);
+
+        for scope in scopes.iter().rev() {
+            let best = scope
+                .accel_redirects
+                .prefix_targets
+                .get(&target_path_keys, ctx)
+                .into_iter()
+                .map(Self::owned_lookup_match)
+                .max_by_key(|m| Self::consumed_location_segments(&m.matched_keys));
+            let Some(best) = best else {
+                continue;
+            };
+
+            let matched_block = best.block;
+            let matched_prefix_segments = Self::matched_location_segments(&best.matched_keys);
+            let consumed = Self::consumed_location_segments(&best.matched_keys);
+            let remaining_keys = &target_path_keys[best.consumed_input_len..];
+            let remaining_segments =
+                &target_path_segments[consumed.min(target_path_segments.len())..];
+
+            let mut configuration = self.build_isolated_configuration(&matched_block);
+            let mut nested_scopes = Vec::new();
+            let mut best_path_segments = matched_prefix_segments.clone();
+            let mut matched_conditionals = Vec::new();
+
+            Self::resolve_block(
+                &matched_block,
+                remaining_keys,
+                remaining_segments,
+                ctx,
+                &matched_prefix_segments,
+                &mut configuration,
+                &mut nested_scopes,
+                &mut best_path_segments,
+                &mut matched_conditionals,
+            );
+
+            let has_error_config = !matched_block.error_handlers.status_code_values.is_empty()
+                || nested_scopes
+                    .iter()
+                    .any(|s| !s.block.error_handlers.status_code_values.is_empty());
+
+            let mut next_scopes = scopes.to_vec();
+            next_scopes.push(matched_block);
+            next_scopes.extend(nested_scopes.into_iter().map(|s| s.block));
+            let has_accel_redirect_targets = next_scopes.iter().any(|s| s.accel_redirects.has_any);
+
+            return Some(
+                ResolutionResult::new(
+                    configuration,
+                    ResolvedLocationPath {
+                        ip: None,
+                        hostname_segments: Vec::new(),
+                        path_segments: best_path_segments,
+                        conditionals: matched_conditionals,
+                        error_key: None,
+                    },
+                    has_error_config,
+                )
+                .with_accel_redirect(has_accel_redirect_targets, next_scopes),
+            );
+        }
+
+        None
+    }
+
+    /// Resolve a named `@target` `X-Accel-Redirect` against the active non-public
+    /// `accel_redirect` scopes, building an isolated `LayeredConfiguration`
+    /// without stripping path segments for the `@target` itself.
+    #[inline]
+    pub(crate) fn resolve_accel_redirect_named(
+        &self,
+        scopes: &[Arc<CompiledBlock>],
+        name: &str,
+        current_path: &str,
+        ctx: &HttpContext,
+    ) -> Option<ResolutionResult> {
+        let current_path_keys = Self::path_lookup_key(current_path);
+        let current_path_segments = Self::split_path_segments(current_path);
+
+        for scope in scopes.iter().rev() {
+            let Some(matched_block) = scope.accel_redirects.named_targets.get(name).cloned() else {
+                continue;
+            };
+
+            let mut configuration = self.build_isolated_configuration(&matched_block);
+            let mut nested_scopes = Vec::new();
+            let mut best_path_segments = Vec::new();
+            let mut matched_conditionals = Vec::new();
+
+            Self::resolve_block(
+                &matched_block,
+                &current_path_keys,
+                &current_path_segments,
+                ctx,
+                &[],
+                &mut configuration,
+                &mut nested_scopes,
+                &mut best_path_segments,
+                &mut matched_conditionals,
+            );
+
+            let has_error_config = !matched_block.error_handlers.status_code_values.is_empty()
+                || nested_scopes
+                    .iter()
+                    .any(|s| !s.block.error_handlers.status_code_values.is_empty());
+
+            let mut next_scopes = scopes.to_vec();
+            next_scopes.push(matched_block);
+            next_scopes.extend(nested_scopes.into_iter().map(|s| s.block));
+            let has_accel_redirect_targets = next_scopes.iter().any(|s| s.accel_redirects.has_any);
+
+            return Some(
+                ResolutionResult::new(
+                    configuration,
+                    ResolvedLocationPath {
+                        ip: None,
+                        hostname_segments: Vec::new(),
+                        path_segments: best_path_segments,
+                        conditionals: matched_conditionals,
+                        error_key: None,
+                    },
+                    has_error_config,
+                )
+                .with_accel_redirect(has_accel_redirect_targets, next_scopes),
+            );
+        }
+
+        None
+    }
+
+    #[inline]
+    fn build_isolated_configuration(
+        &self,
+        target_block: &Arc<CompiledBlock>,
+    ) -> LayeredConfiguration {
+        let mut configuration = LayeredConfiguration::new();
+        if let Some(global) = self.global.clone() {
+            configuration.add_layer(global);
+        }
+        configuration.mark_end_of_global_layers();
+        configuration.add_layer(Arc::clone(&target_block.layer));
+        // Mark after pushing the target layer so host-isolated (`inherit = false`)
+        // lookups check the target chain and then global defaults once.
+        configuration.mark_current_skip_noinherit();
+        configuration
     }
 
     #[inline]
@@ -329,6 +534,14 @@ impl ThreeStageResolver {
             );
         }
 
+        let mut accel_redirects = AccelRedirectLookup::new();
+        for accel_redirect in &block.accel_redirects {
+            accel_redirects.insert(
+                &accel_redirect.target,
+                Self::compile_block(Arc::new(accel_redirect.config.clone())),
+            );
+        }
+
         Arc::new(CompiledBlock {
             layer: Arc::new(ServerConfigurationBlock {
                 directives: Arc::clone(&block.directives),
@@ -337,6 +550,7 @@ impl ThreeStageResolver {
             }),
             branches,
             error_handlers,
+            accel_redirects,
         })
     }
 
@@ -437,6 +651,13 @@ impl ThreeStageResolver {
             .map(|host_match| Self::matched_hostname_segments(&host_match.matched_keys))
             .unwrap_or_default();
 
+        // Only expose `accel_redirect` targets from the most specific matched host
+        // and its matched nested blocks so wildcard `*` hosts never leak targets.
+        let active_host_scopes = matched_scopes[host_matches.len() - 1..]
+            .iter()
+            .map(|scope| Arc::clone(&scope.block))
+            .collect();
+
         Some(BaseResolution {
             configuration,
             location_path: ResolvedLocationPath {
@@ -447,6 +668,7 @@ impl ThreeStageResolver {
                 error_key: None,
             },
             matched_scopes,
+            active_host_scopes,
         })
     }
 

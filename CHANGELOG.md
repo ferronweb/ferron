@@ -16,9 +16,14 @@
 
 ### Added
 
+#### HTTP server core
+
+- **`X-Accel-Redirect` internal redirects**: added explicit, non-public `accel_redirect <prefix|@name> { ... }` target blocks for internal redirects with global-only config inheritance, prefix stripping for path targets, header preservation, and loop protection.
+
 #### Reverse proxy
 
 - **Support for configuring EWMA load balancing parameters**: added `alpha`, `decay_half_life`, `connection_penalty` and `default_ewma` nested directives to the `algorithm` directive inside the reverse proxy configuration.
+- **Per-upstream `x_accel_redirect` policy**: added the `x_accel_redirect` subdirective to `proxy`, `fcgi`, `scgi`, and `cgi` blocks to disable or restrict allowed `X-Accel-Redirect` target prefixes and `@name` targets.
 
 ### Changed
 

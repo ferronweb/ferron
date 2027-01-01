@@ -137,6 +137,7 @@ fn validate_proxy_block(
     ferron_core::validate_nested!(block, used(sub), http2, optional args(1) => [ServerConfigurationValue::Boolean(_, _)] | args(0) => [ServerConfigurationValue::Boolean(_, _)]);
     ferron_core::validate_nested!(block, used(sub), http2_only, optional args(1) => [ServerConfigurationValue::Boolean(_, _)] | args(0) => [ServerConfigurationValue::Boolean(_, _)]);
     ferron_core::validate_nested!(block, used(sub), intercept_errors, optional args(1) => [ServerConfigurationValue::Boolean(_, _)] | args(0) => [ServerConfigurationValue::Boolean(_, _)]);
+    ferron_http::accel_redirect::validate_x_accel_redirect_directive(block, &mut sub)?;
     ferron_core::validate_nested!(block, used(sub), no_verification, optional args(1) => [ServerConfigurationValue::Boolean(_, _)] | args(0) => [ServerConfigurationValue::Boolean(_, _)]);
     if block_flag(block, "no_verification") == Some(true) {
         ctx.add_best_practice_violation(
@@ -592,5 +593,115 @@ fn warn_user_controlled_upstream(
             "Proxy upstream URLs interpolate user-controlled request headers; derive upstream targets from static configuration or trusted server-controlled variables to avoid SSRF",
             entry_span(entry),
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::{HashMap, HashSet};
+    use std::sync::Arc;
+
+    use ferron_core::config::{
+        ServerConfigurationBlock, ServerConfigurationDirectiveEntry, ServerConfigurationValue,
+    };
+    use rustc_hash::FxHashMap;
+
+    use super::{
+        ConfigurationValidator, ConfigurationValidatorContext, ProxyConfigurationValidator,
+    };
+
+    #[allow(clippy::arc_with_non_send_sync)]
+    fn make_validator_ctx() -> ConfigurationValidatorContext {
+        ConfigurationValidatorContext {
+            used_directives: HashSet::new(),
+            is_global: false,
+            scoped_validators: Arc::new(HashMap::new()),
+            diagnostics: Vec::new(),
+            scope: None,
+        }
+    }
+
+    fn make_proxy_block(
+        x_accel_args: Option<Vec<ServerConfigurationValue>>,
+    ) -> ServerConfigurationBlock {
+        let mut inner_directives = FxHashMap::default();
+        if let Some(args) = x_accel_args {
+            inner_directives.insert(
+                "x_accel_redirect".to_string(),
+                vec![ServerConfigurationDirectiveEntry {
+                    args,
+                    children: None,
+                    span: None,
+                }],
+            );
+        }
+        let inner_block = ServerConfigurationBlock {
+            directives: Arc::new(inner_directives),
+            matchers: FxHashMap::default(),
+            span: None,
+        };
+        let mut outer_directives = FxHashMap::default();
+        outer_directives.insert(
+            "proxy".to_string(),
+            vec![ServerConfigurationDirectiveEntry {
+                args: vec![ServerConfigurationValue::String(
+                    "http://127.0.0.1:8080".to_string(),
+                    None,
+                )],
+                children: Some(inner_block),
+                span: None,
+            }],
+        );
+        ServerConfigurationBlock {
+            directives: Arc::new(outer_directives),
+            matchers: FxHashMap::default(),
+            span: None,
+        }
+    }
+
+    #[test]
+    fn validates_x_accel_redirect_valid_forms() {
+        let validator = ProxyConfigurationValidator;
+
+        let mut ctx = make_validator_ctx();
+        assert!(validator
+            .validate_block(&make_proxy_block(None), &mut ctx)
+            .is_ok());
+        assert!(ctx.diagnostics.is_empty());
+
+        let mut ctx = make_validator_ctx();
+        assert!(validator
+            .validate_block(
+                &make_proxy_block(Some(vec![ServerConfigurationValue::Boolean(false, None)])),
+                &mut ctx,
+            )
+            .is_ok());
+        assert!(ctx.diagnostics.is_empty());
+
+        let mut ctx = make_validator_ctx();
+        assert!(validator
+            .validate_block(
+                &make_proxy_block(Some(vec![
+                    ServerConfigurationValue::String("/protected".to_string(), None),
+                    ServerConfigurationValue::String("@internal".to_string(), None),
+                ])),
+                &mut ctx,
+            )
+            .is_ok());
+        assert!(ctx.diagnostics.is_empty());
+    }
+
+    #[test]
+    fn rejects_invalid_x_accel_redirect_prefix() {
+        let validator = ProxyConfigurationValidator;
+        let mut ctx = make_validator_ctx();
+        let res = validator.validate_block(
+            &make_proxy_block(Some(vec![ServerConfigurationValue::String(
+                "not-absolute".to_string(),
+                None,
+            )])),
+            &mut ctx,
+        );
+        assert!(res.is_err());
     }
 }

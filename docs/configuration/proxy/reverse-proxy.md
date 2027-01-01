@@ -24,6 +24,7 @@ description: "Reverse proxy, load balancing, upstream backends, header manipulat
 | `max_retries_per_upstream` | `<count: integer>` | Retries of the same upstream on a transport or connection failure before failover through `retry_connection`. Only replayable requests are retried: idempotent methods with a buffered body that Ferron has not sent.                 | `1`          |
 | `retry_interval`           | `<duration>`       | Delay between same-upstream retries, plus up to 25% jitter. Masks brief backend restarts such as Docker Compose recreates or Apache graceful reloads. `"0s"` retries immediately.                                                     | `"0.2s"`     |
 | `metrics_resolved_ip`      | `[bool: boolean]`  | Include `ferron.proxy.backend_resolved_ip` in proxy metrics and access logs. `false` identifies backends by configured URL and optional Unix socket path, which keeps cardinality low. `true` gives each resolved IP its own label.   | `false`      |
+| `x_accel_redirect`         | `[bool]` or `<prefix\|@name>...` | Controls `X-Accel-Redirect` handling for upstream responses. Omitted or `true` allows any in-scope `accel_redirect` target and ignores the header when no targets exist. `false` disables handling. Prefix or `@name` arguments restrict allowed targets. | `true`       |
 
 Every backend-scoped proxy metric also carries `ferron.proxy.dns_status`: `resolved`, `nxdomain`, `dns_error`, `logical_dns`, or `static`. The value set is fixed, so it does not raise cardinality like the resolved address does. Ferron reports it regardless of `metrics_resolved_ip`.
 
@@ -504,6 +505,47 @@ example.com {
 | `http2`            | `[bool: boolean]` | Enable HTTP/2 for upstream connections.                                                                                                      | `false` |
 | `http2_only`       | `[bool: boolean]` | Use only HTTP/2 for upstream connections.                                                                                                    | `false` |
 | `intercept_errors` | `[bool: boolean]` | Replace upstream 4xx and 5xx responses with Ferron error pages. When `false`, Ferron passes the upstream body and headers through unchanged. | `false` |
+
+### Internal redirects
+
+`x_accel_redirect` controls whether Ferron honors `X-Accel-Redirect` response headers from reverse proxy upstreams. By default, Ferron allows any in-scope [`accel_redirect`](/docs/configuration/routing/url-processing#internal-redirects) target and ignores `X-Accel-Redirect` when no targets are in scope.
+
+- `x_accel_redirect` or `x_accel_redirect true`: allow any in-scope `accel_redirect` target.
+- `x_accel_redirect false`: ignore `X-Accel-Redirect` from this upstream even when targets exist.
+- `x_accel_redirect <prefix|@name>...`: restrict this upstream to the listed path prefixes or `@name` targets. Ferron checks targets on segment boundaries after path canonicalization. Repeat this directive to add more targets. A later boolean overrides earlier entries. Do not mix booleans and strings on the same directive line.
+
+```ferron
+example.com {
+    accel_redirect "/protected" {
+        root /srv/protected
+    }
+
+    accel_redirect "@fallback" {
+        root /srv/fallback
+    }
+
+    location /downloads {
+        proxy {
+            upstream http://localhost:8080
+            x_accel_redirect "/protected" "@fallback"
+        }
+    }
+
+    location /public-api {
+        proxy {
+            upstream http://localhost:8081
+            x_accel_redirect false
+        }
+    }
+
+    location /internal-api {
+        proxy {
+            upstream http://localhost:8082
+            x_accel_redirect true
+        }
+    }
+}
+```
 
 ### TLS
 

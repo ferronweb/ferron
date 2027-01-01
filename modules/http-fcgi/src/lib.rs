@@ -139,6 +139,17 @@ impl ferron_core::loader::ModuleLoader for FcgiModuleLoader {
                     subblock_link: None,
                 },
                 DirectiveSubblock::custom("http_fcgi"),
+            )
+            .register(
+                Directive {
+                    name: "x_accel_redirect",
+                    usage: "x_accel_redirect [bool] | x_accel_redirect <prefix|@name>...",
+                    description: "This directive controls whether X-Accel-Redirect headers from FastCGI backends are honored and optionally restricts allowed target prefixes or @name targets.",
+                    applicable_protocols: Some(&["http"]),
+                    global_only: false,
+                    subblock_link: None,
+                },
+                DirectiveSubblock::custom("http_fcgi"),
             );
     }
 

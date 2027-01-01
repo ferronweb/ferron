@@ -24,6 +24,7 @@ NGINX evaluates `server` and `location` blocks per request and can repeat `locat
 | Proxy compression       | `gzip` on proxied responses                                  | `dynamic_compressed` (dynamic responses only)                                 |
 | Symlinks                | `disable_symlinks off` by default (links allowed)            | `disable_symlinks true` by default (links return 403)                         |
 | Direct response         | `return`                                                     | `status`                                                                      |
+| Internal redirect       | `internal;` + `X-Accel-Redirect`                             | `accel_redirect "<prefix\|@name>" { ... }`                                    |
 
 > [!important]
 > Read [Request pipeline order](/docs/configuration/fundamentals/request-pipeline) before you migrate rewrites. Ferron selects the `location` block once, on the original URL. Later rewrites change the URL for proxying and file serving. They do not move the request to a different `location` block.
@@ -365,6 +366,49 @@ example.com {
 ```
 
 Ferron skips `101 Switching Protocols` responses, so WebSocket upgrades pass through unchanged.
+
+## `internal` and `X-Accel-Redirect`
+
+NGINX marks a `location` as `internal;` and lets backends trigger it with an `X-Accel-Redirect` response header. In Ferron 3, replace the `internal;` location with an [`accel_redirect`](/docs/configuration/routing/url-processing#internal-redirects) block.
+
+```nginx
+# NGINX
+server {
+    listen 80;
+    server_name example.com;
+
+    location /protected/ {
+        internal;
+        alias /srv/protected/;
+    }
+
+    location /download {
+        proxy_pass http://127.0.0.1:3000;
+    }
+}
+```
+
+```ferron
+# Ferron 3
+example.com {
+    accel_redirect "/protected" {
+        root /srv/protected
+    }
+
+    location /download {
+        proxy {
+            upstream http://127.0.0.1:3000
+            x_accel_redirect "/protected"
+        }
+    }
+}
+```
+
+Key differences to keep in mind:
+
+- `accel_redirect` blocks are non-public. Ferron strips the matched prefix before resolving `root`, matching NGINX `alias` above. Use `@name` targets (such as `accel_redirect "@fallback" { ... }`) for named internal redirects without prefix stripping.
+- Each `accel_redirect` block inherits global defaults only, not parent host or `location` directives such as `basic_auth`, `auth_to`, `rewrite`, `root`, or `proxy`.
+- Ferron ignores `X-Accel-Redirect` unless at least one `accel_redirect` target is in scope. Omitting `x_accel_redirect` allows any in-scope target. Setting `x_accel_redirect "/protected"` restricts the upstream to that prefix, and `x_accel_redirect false` disables it.
 
 ## Symlinks
 

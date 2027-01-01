@@ -320,6 +320,13 @@ pub(crate) fn register_connection_feature_directives(
     );
     register_directive(
         registry,
+        "x_accel_redirect",
+        "x_accel_redirect [bool] | x_accel_redirect <prefix|@name>...",
+        "This directive controls X-Accel-Redirect handling for upstream responses. Omitted or true honors configured accel_redirect targets, false disables it, and prefix or @name arguments restrict allowed targets.",
+        subblock("http_proxy"),
+    );
+    register_directive(
+        registry,
         "no_verification",
         "no_verification [bool]",
         "This directive disables TLS certificate verification for upstream connections.",

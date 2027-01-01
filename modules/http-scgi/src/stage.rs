@@ -1,6 +1,7 @@
 use std::time::Instant;
 
 use ferron_core::pipeline::{PipelineError, Stage};
+use ferron_http::accel_redirect::{extract_accel_redirect, AccelRedirectAction};
 use ferron_http::access_log::{custom_access_log_fields, CustomAccessLogField};
 use ferron_http::span::HttpContextSpanExt;
 use ferron_http::{HttpContext, HttpResponse};
@@ -295,11 +296,60 @@ impl Stage<HttpContext> for ScgiStage {
         .map_err(|e| PipelineError::custom(e.to_string()))?;
 
         let (parts, body) = response.into_parts();
-        let response = Response::from_parts(parts, SendWrapBody::new(body).boxed_unsync());
+        let status_code = if let Some(action) = extract_accel_redirect(
+            &parts.headers,
+            &config.x_accel_redirect,
+            ctx.has_accel_redirect_targets,
+        ) {
+            drop(body);
+            let status_code = parts.status.as_u16();
+            match action {
+                AccelRedirectAction::Redirect {
+                    target,
+                    preserved_headers,
+                    allowed_prefixes,
+                } => {
+                    ctx.res = Some(HttpResponse::InternalRedirect {
+                        target,
+                        preserved_headers,
+                        allowed_prefixes,
+                    });
+                }
+                AccelRedirectAction::Forbidden { target } => {
+                    let message = if target.is_empty() {
+                        "Invalid or empty X-Accel-Redirect header from SCGI backend".to_string()
+                    } else {
+                        format!("Invalid X-Accel-Redirect header from SCGI backend: {target}")
+                    };
+                    ctx.events.emit(Event::Log(LogEvent {
+                        level: ferron_observability::LogLevel::Error,
+                        message,
+                        summary: "Invalid X-Accel-Redirect header".into(),
+                        target: "ferron-http-scgi",
+                        attributes: vec![
+                            (
+                                "error.type",
+                                LogAttributeValue::StaticStr("accel_redirect_error"),
+                            ),
+                            (
+                                "ferron.scgi.backend_url",
+                                LogAttributeValue::String(scgi_to_fixed.to_string()),
+                            ),
+                        ],
+                        trace_context: ferron_http::trace_context::current_event_trace_context(ctx),
+                    }));
+                    ctx.res = Some(HttpResponse::BuiltinError(502, None));
+                }
+            }
+            status_code
+        } else {
+            let response = Response::from_parts(parts, SendWrapBody::new(body).boxed_unsync());
 
-        // SCGI response
-        let status_code = response.status().as_u16();
-        ctx.res = Some(HttpResponse::Custom(response));
+            // SCGI response
+            let status_code = response.status().as_u16();
+            ctx.res = Some(HttpResponse::Custom(response));
+            status_code
+        };
 
         let upstream_duration = request_start.elapsed().as_secs_f64();
         ctx.events.emit(Event::Metric(MetricEvent {
