@@ -467,6 +467,24 @@ fn resolve_http_connection_options(
             max_header_list_size: resolve_http_u32(http_config, "h2_max_header_list_size")?,
             enable_connect_protocol: http_config
                 .is_some_and(|config| config.get_flag("h2_enable_connect_protocol")),
+            // Idle HTTP/2 connections are never closed unless this is set
+            // (zincio-http defaults idle_timeout to None). Ferron defaults
+            // to 75 seconds so idle connections behind a CDN cannot pile up
+            // without bound and exhaust file descriptors; `false` disables
+            // the timeout and restores the previous never-close behavior.
+            idle_timeout: http_config
+                .and_then(|config| config.get_value("h2_idle_timeout"))
+                .map_or(Some(std::time::Duration::from_secs(75)), |value| {
+                    if !value.as_boolean().unwrap_or(true) {
+                        None
+                    } else {
+                        Some(
+                            value
+                                .as_duration()
+                                .unwrap_or(std::time::Duration::from_secs(75)),
+                        )
+                    }
+                }),
         },
         h3: common::Http3Settings {
             qpack_max_table_capacity: resolve_http_u64(http_config, "h3_qpack_max_table_capacity")?,
@@ -1461,5 +1479,45 @@ mod tests {
 
         assert_eq!(options.timeout, Some(std::time::Duration::from_secs(300)));
         assert!(options.protocols.http1 && options.protocols.http2);
+    }
+
+    #[test]
+    fn h2_idle_timeout_defaults_to_75_seconds_when_unset() {
+        let host = block(vec![("root", entry(vec![str_value("/srv")], None))]);
+
+        let options = resolve_http_connection_options(&host, &host).unwrap();
+
+        assert_eq!(
+            options.h2.idle_timeout,
+            Some(std::time::Duration::from_secs(75)),
+            "idle HTTP/2 connections must be closed by default, or they pile up without bound"
+        );
+    }
+
+    #[test]
+    fn h2_idle_timeout_accepts_a_custom_duration() {
+        let block = http_block(vec![(
+            "h2_idle_timeout",
+            entry(vec![str_value("5m")], None),
+        )]);
+
+        let options = resolve_http_connection_options(&block, &block).unwrap();
+
+        assert_eq!(
+            options.h2.idle_timeout,
+            Some(std::time::Duration::from_secs(300))
+        );
+    }
+
+    #[test]
+    fn h2_idle_timeout_false_disables_the_timeout() {
+        let block = http_block(vec![(
+            "h2_idle_timeout",
+            entry(vec![ServerConfigurationValue::Boolean(false, None)], None),
+        )]);
+
+        let options = resolve_http_connection_options(&block, &block).unwrap();
+
+        assert_eq!(options.h2.idle_timeout, None);
     }
 }
